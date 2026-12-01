@@ -976,6 +976,17 @@ async function loadLedger(){
       ['Balance Remaining',rupee(s.balanceRemaining)],['Scheduled Due To-Date',rupee(s.scheduledDueToDate)],
       ['Arrears / (Advance)',rupee(s.arrears)],['Next Due',s.nextDueDate+' · '+rupee(s.nextDueAmount)]]);
     $('r_addCard').hidden=(session.role==='Director');$('r_receiptBox').hidden=true;
+    // ── Restructure badge ──────────────────────────────────────────
+    window._lastLedgerRemarks=String(ledger.loanRemarks||'');
+    const _rBadge=document.getElementById('r_restructure_badge');
+    if(_rBadge){
+      const _rm=window._lastLedgerRemarks.match(/\[RESTRUCTURED FROM (\S+) on ([^\]]+)\]/);
+      if(_rm){
+        _rBadge.style.display='flex';
+        _rBadge.innerHTML='<span style="font-size:12px;color:#7c3aed;font-weight:700">🔄 Restructured from <b>'+esc(_rm[1])+'</b> on '+esc(_rm[2])+'</span>'
+          +'<button class="ghost" style="font-size:11px;padding:3px 8px;color:#7c3aed;border-color:#ddd6fe;margin-left:8px" onclick="printRestructureLetterFromLedger()">🖨 Print restructuring letter</button>';
+      } else { _rBadge.style.display='none'; _rBadge.innerHTML=''; }
+    }
     const _canEditRec=['Admin','CEO','BranchManager'].includes(session?.role||'');
     // Balance warning or close prompt
     const bal=ledger.summary.balanceRemaining||0;
