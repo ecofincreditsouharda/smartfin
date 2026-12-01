@@ -489,6 +489,28 @@ function renderLoanSubList(type){
   });
   el.innerHTML=h+'</tbody></table>';
 }
+function printRestructureLetterFromClosed(i){
+  const item=lhAllLoans[i]; if(!item) return;
+  const l=item.loan;
+  const rem=String(l.remarks||'');
+  const m=rem.match(/\[RESTRUCTURED INTO (\S+) on ([^\]]+)\]/);
+  if(!m){showToast('Could not find restructure details in loan remarks','err');return;}
+  const newLid=m[1], restDate=m[2];
+  const r={
+    oldLoanId:l.loan_id, newLoanId:newLid, borrower:l.borrower, memberId:l.member_id||'',
+    asOf:restDate, outstandingPrincipal:l.amount, newPrincipal:l.amount,
+    arrearsTotal:0, arrearOption:'A', payMode:'Cash', payRef:'', arrearReceiptNo:'',
+    suggestedTenure:l.tenure_months||'—',
+    current:{ratePct:(l.rate_annual!=null?(Number(l.rate_annual)*100).toFixed(2):0),
+      method:l.method||'Flat',frequency:l.frequency||'Monthly'},
+    next:{ratePct:(l.rate_annual!=null?(Number(l.rate_annual)*100).toFixed(2):0),
+      method:l.method||'Flat',frequency:l.frequency||'Monthly',
+      tenureMonths:l.tenure_months||'—',emi:l.custom_emi||'—',
+      firstDue:l.first_emi_date||restDate,lastDue:'—',totalRepayable:l.totalRepayable||0},
+    old:{emi:'—',remainingPayable:'—'}
+  };
+  printRestructureLetter(r);
+}
 function openLoanFromSubList(el){const lid=el.dataset.lid||el.closest("[data-lid]")?.dataset.lid||"";if(!lid)return;showView("repayments");setTimeout(()=>openLedger(lid),200);}
 function filterActiveLoans(){renderLoanSubList('active');}
 function filterAllLoans(){renderLoanSubList('all');}
