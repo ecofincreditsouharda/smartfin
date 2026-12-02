@@ -489,6 +489,49 @@ function renderLoanSubList(type){
   });
   el.innerHTML=h+'</tbody></table>';
 }
+function _showRestructLetterOptions(){
+  const rem=String(window._lastLedgerRemarks||'');
+  const m=rem.match(/\[RESTRUCTURED FROM (\S+) on ([^\]]+)\]/);
+  if(m){ _doRestructLetterFromLedger(m[1],m[2]); return; }
+  const today=new Date().toISOString().split('T')[0];
+  openModal('Print Restructuring Letter',
+    '<p style="font-size:13px;margin:0 0 14px">Original loan ID not found in remarks.<br>Please enter it:</p>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">'
+    +'<label style="font-size:12px;font-weight:700;color:var(--muted);display:flex;flex-direction:column;gap:4px">Original Loan ID<input id="_rl_oldid" placeholder="e.g. ECO00025" style="font-size:14px;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--r-sm);font-family:inherit" /></label>'
+    +'<label style="font-size:12px;font-weight:700;color:var(--muted);display:flex;flex-direction:column;gap:4px">Restructure Date<input id="_rl_date" type="date" value="'+today+'" style="font-size:14px;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--r-sm);font-family:inherit" /></label>'
+    +'</div>'
+    +'<div style="display:flex;gap:8px">'
+    +'<button class="primary" onclick="_printRestructLetterManual()">Print letter</button>'
+    +'<button class="ghost" onclick="closeModal()">Cancel</button>'
+    +'</div>'
+  );
+}
+function _printRestructLetterManual(){
+  const oldId=(document.getElementById('_rl_oldid')?.value||'').trim().toUpperCase();
+  const dt=(document.getElementById('_rl_date')?.value||new Date().toISOString().split('T')[0]);
+  if(!oldId){showToast('Please enter the original loan ID','warn');return;}
+  closeModal();
+  _doRestructLetterFromLedger(oldId,dt);
+}
+function _doRestructLetterFromLedger(oldLid,restDate){
+  const lf=(allLoans||[]).find(l=>(l['Loan ID']||l.loan_id)===lastLedgerLoanId)||{};
+  const r={
+    oldLoanId:oldLid, newLoanId:lastLedgerLoanId,
+    borrower:lf.Borrower||lf.borrower||'', memberId:lf['Member ID']||lf.member_id||'',
+    asOf:restDate, outstandingPrincipal:lf.Amount||lf.amount||0,
+    newPrincipal:lf.Amount||lf.amount||0,
+    arrearsTotal:0, arrearOption:'A', payMode:'Cash', payRef:'', arrearReceiptNo:'',
+    suggestedTenure:lf.tenure_months||'—',
+    current:{ratePct:'—',method:'—',frequency:'—'},
+    next:{ratePct:lf.rate_annual!=null?(Number(lf.rate_annual)*100).toFixed(2)+'%':'—',
+      method:lf.method||lf.Method||'Flat',
+      frequency:lf.frequency||lf.Frequency||'Monthly',
+      tenureMonths:lf.tenure_months||'—', emi:lf.custom_emi||'—',
+      firstDue:lf.first_emi_date||restDate, lastDue:'—', totalRepayable:0},
+    old:{emi:'—',remainingPayable:'—'}
+  };
+  printRestructureLetter(r);
+}
 function printRestructureLetterFromClosed(i){
   const item=lhAllLoans[i]; if(!item) return;
   const l=item.loan;
