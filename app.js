@@ -2915,16 +2915,25 @@ async function loadOverdueLoans(minDays){
   try{
     const{loans}=await api('loans_overdue',{minDays:minDays||7});
     if(!loans||!loans.length){el.innerHTML='<p class="msg" style="color:#16a34a">No loans with arrears older than '+minDays+' days.</p>';return;}
-    let h='<table><thead><tr><th>Loan ID</th><th>Borrower</th><th>Days Missed</th><th class="num">Arrears</th><th>Frequency</th><th>Actions</th></tr></thead><tbody>';
-    loans.forEach(l=>{
-      h+=`<tr><td style="font-weight:600">${esc(l.loanId)}</td><td>${esc(l.borrower)}</td>`+
-        `<td style="color:#dc2626;font-weight:600">${l.daysMissed}d</td>`+
-        `<td class="num" style="color:#dc2626">${rupee(l.arrears)}</td>`+
-        `<td>${esc(l.frequency||'Monthly')}</td>`+
-        `<td style="white-space:nowrap"><div style="display:flex;flex-direction:column;gap:2px">`+
-          (l.daysMissed>=7 ?`<button class="ghost" style="font-size:10px;padding:1px 6px;color:#dc2626" onclick="promptAndPrintNotice('${esc(l.loanId)}',1,${l.penaltyRate||3})">1st Notice</button>`:'')+ 
-          (l.daysMissed>=14?`<button class="ghost" style="font-size:10px;padding:1px 6px;color:#b45309" onclick="promptAndPrintNotice('${esc(l.loanId)}',2,${l.penaltyRate||3})">2nd Notice</button>`:'')+ 
-          (l.daysMissed>=21?`<button class="ghost" style="font-size:10px;padding:1px 6px;color:#7f1d1d" onclick="promptAndPrintNotice('${esc(l.loanId)}',3,${l.penaltyRate||3})">Final Notice</button>`:'')+
+    window._overdueLoans=loans;
+    let h='<table><thead><tr>'
+      +'<th>Loan ID</th><th>Borrower</th><th>Consecutive Missed</th><th>Days</th><th class="num">Arrears</th><th>Rate %</th><th>Actions</th>'
+      +'</tr></thead><tbody>';
+    loans.forEach((l,i)=>{
+      const missedCol=l.consecutiveMissed>=2?'color:#7c3aed;font-weight:700':'color:#dc2626;font-weight:600';
+      h+=`<tr>`
+        +`<td style="font-weight:600">${esc(l.loanId)}</td>`
+        +`<td>${esc(l.borrower)}</td>`
+        +`<td style="${missedCol}">${l.consecutiveMissed||0} EMI${(l.consecutiveMissed||0)===1?'':'s'}</td>`
+        +`<td style="color:#dc2626">${l.daysMissed}d</td>`
+        +`<td class="num" style="color:#dc2626">${rupee(l.arrears)}</td>`
+        +`<td style="${l.rateIncreased?'color:#7c3aed;font-weight:700':''}">${(Number(l.rateAnnual||0)*100).toFixed(1)}%${l.rateIncreased?' ↑':''}</td>`
+        +`<td style="white-space:nowrap"><div style="display:flex;flex-direction:column;gap:3px">`
+          +(l.daysMissed>=7 ?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#dc2626" onclick="promptAndPrintNotice('${esc(l.loanId)}',1,${l.penaltyRate||3})">1st Notice</button>`:'')+
+          (l.daysMissed>=14?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#b45309" onclick="promptAndPrintNotice('${esc(l.loanId)}',2,${l.penaltyRate||3})">2nd Notice</button>`:'')+
+          (l.daysMissed>=21?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7f1d1d" onclick="promptAndPrintNotice('${esc(l.loanId)}',3,${l.penaltyRate||3})">Final Notice</button>`:'')+
+          ((l.consecutiveMissed||0)>=2&&!l.rateIncreased?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="openRateIncreaseModal(${i})">📈 Increase Rate</button>`:'')+
+          (l.rateIncreased?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="printRateIncreaseLetterFromOverdue(${i})">🖨 Rate letter</button>`:'')+
         `</div></td></tr>`;
     });
     el.innerHTML=h+'</tbody></table>';
