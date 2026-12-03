@@ -2940,6 +2940,150 @@ async function loadOverdueLoans(minDays){
   }catch(err){el.innerHTML=`<p class="err">${err.message}</p>`;}
 }
 
+// ── RATE INCREASE MODAL ───────────────────────────────────────────────
+let _rateIncreaseState = {};
+
+async function openRateIncreaseModal(idx) {
+  const loans = window._overdueLoans || [];
+  const l = loans[idx];
+  if (!l) { alert('Loan data not found. Please refresh.'); return; }
+  const currentRate = (Number(l.rateAnnual || 0) * 100).toFixed(2);
+  const today = new Date().toISOString().split('T')[0];
+  _rateIncreaseState = { loanId: l.loanId, currentRate, idx };
+
+  const html = `
+    <div style="padding:4px 0;font-size:13px;color:#374151">
+      <p><b>Loan:</b> ${esc(l.loanId)} — ${esc(l.borrower)}</p>
+      <p><b>Current Rate:</b> ${currentRate}% p.a.</p>
+      <div style="margin:12px 0">
+        <label style="display:block;font-weight:600;margin-bottom:4px">New Interest Rate (% p.a.)</label>
+        <input id="ri_newRate" type="number" step="0.01" min="0" max="100" value="${currentRate}"
+          style="width:140px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:14px">
+      </div>
+      <div style="margin:12px 0">
+        <label style="display:block;font-weight:600;margin-bottom:4px">Effective Date</label>
+        <input id="ri_effDate" type="date" value="${today}"
+          style="width:170px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:14px">
+      </div>
+      <div style="margin-top:10px">
+        <button class="btn-sm" onclick="_previewRateIncrease()">🔍 Preview New Schedule</button>
+      </div>
+      <div id="ri_preview" style="margin-top:14px"></div>
+    </div>`;
+
+  openModal('📈 Increase Interest Rate', html, [
+    { label: '✅ Confirm Rate Change', style: 'background:#7c3aed;color:#fff;border:none', onclick: '_confirmRateIncrease()' },
+    { label: 'Cancel', onclick: 'closeModal()' }
+  ]);
+}
+
+async function _previewRateIncrease() {
+  const loanId = _rateIncreaseState.loanId;
+  const newRatePct = Number($('ri_newRate')?.value || 0);
+  const el = $('ri_preview');
+  if (!loanId || !newRatePct) { if(el) el.innerHTML='<p style="color:#dc2626">Enter a valid rate.</p>'; return; }
+  if(el) el.innerHTML = '<p style="color:#6b7280;font-size:12px">Computing preview…</p>';
+  try {
+    const res = await api('loan_rate_preview', { loanId, newRatePct });
+    const rows = res.schedule || [];
+    let t = `<div style="max-height:220px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;margin-top:4px">
+      <table style="width:100%;font-size:11px;border-collapse:collapse">
+        <thead><tr style="background:#f3f4f6;position:sticky;top:0">
+          <th style="padding:5px 8px;text-align:left">Date</th>
+          <th style="padding:5px 8px;text-align:right">EMI</th>
+          <th style="padding:5px 8px;text-align:right">Principal</th>
+          <th style="padding:5px 8px;text-align:right">Interest</th>
+        </tr></thead><tbody>`;
+    rows.slice(0,24).forEach((r,i)=>{
+      t += `<tr style="background:${i%2?'#fff':'#f9fafb'}">
+        <td style="padding:4px 8px">${r.date}</td>
+        <td style="padding:4px 8px;text-align:right">${rupee(r.emi)}</td>
+        <td style="padding:4px 8px;text-align:right">${rupee(r.principal)}</td>
+        <td style="padding:4px 8px;text-align:right">${rupee(r.interest)}</td>
+      </tr>`;
+    });
+    t += '</tbody></table></div>';
+    t += `<p style="font-size:11px;color:#7c3aed;margin-top:6px">New EMI: <b>${rupee(res.emi)}</b> for ${res.tenure} months</p>`;
+    if(el) el.innerHTML = t;
+  } catch(err) {
+    if(el) el.innerHTML = `<p style="color:#dc2626">${err.message}</p>`;
+  }
+}
+
+async function _confirmRateIncrease() {
+  const { loanId } = _rateIncreaseState;
+  const newRatePct = Number($('ri_newRate')?.value || 0);
+  const effectiveDate = $('ri_effDate')?.value || new Date().toISOString().split('T')[0];
+  if (!loanId || !newRatePct) { alert('Enter a valid rate.'); return; }
+  if (!confirm(`Confirm rate change to ${newRatePct}% for ${loanId}?\nThis will update future EMIs only.`)) return;
+  try {
+    await api('loan_rate_increase', { loanId, newRatePct, effectiveDate });
+    closeModal();
+    alert(`Rate updated to ${newRatePct}% for ${loanId}. Future EMIs recalculated.`);
+    loadOverdueLoans(Number($('notice_days')?.value || 7));
+  } catch(err) {
+    alert('Error: ' + err.message);
+  }
+}
+
+function printRateIncreaseLetterFromOverdue(idx) {
+  const loans = window._overdueLoans || [];
+  const l = loans[idx];
+  if (!l) { alert('Loan data not found.'); return; }
+  // Parse old/new rate from remarks: [RATE INCREASED from X% to Y% on date]
+  const match = (l.remarks || '').match(/RATE INCREASED from ([\d.]+)%\s+to\s+([\d.]+)%\s+on\s+(\S+)/);
+  const oldRate = match ? match[1] : (Number(l.rateAnnual||0)*100).toFixed(2);
+  const newRate = match ? match[2] : (Number(l.rateAnnual||0)*100).toFixed(2);
+  const rateDate = match ? match[3] : new Date().toISOString().split('T')[0];
+  _printRateIncreaseLetter({ loanId: l.loanId, borrower: l.borrower, oldRate, newRate, rateDate });
+}
+
+function _printRateIncreaseLetter(d) {
+  const today = new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'long',year:'numeric'});
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
+  <style>
+    body{font-family:Georgia,serif;font-size:13px;line-height:1.7;color:#111;padding:48px 60px;max-width:700px;margin:auto}
+    h2{font-size:16px;text-align:center;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px}
+    .sub{text-align:center;font-size:12px;color:#555;margin-bottom:28px}
+    .ref{margin-bottom:18px}
+    .body{margin:18px 0}
+    .sign{margin-top:48px}
+    @media print{body{padding:0}}
+  </style></head><body>
+  <h2>ECOSMART COOPERATIVE CREDIT SOCIETY</h2>
+  <div class="sub">Rate Revision Notice</div>
+  <div class="ref">
+    <b>Date:</b> ${today}<br>
+    <b>Loan Account No.:</b> ${esc(d.loanId)}<br>
+    <b>Member Name:</b> ${esc(d.borrower)}
+  </div>
+  <p>Dear ${esc(d.borrower)},</p>
+  <div class="body">
+    <p>We write to inform you that as per the terms and conditions of your loan agreement and in accordance with the discretion vested with the Society under <b>Clause 7(b)</b> of the Loan Agreement, the rate of interest applicable to your loan account has been revised as under:</p>
+    <table style="border-collapse:collapse;margin:16px 0;width:100%">
+      <tr><th style="border:1px solid #ccc;padding:7px 14px;text-align:left;background:#f5f5f5">Particulars</th><th style="border:1px solid #ccc;padding:7px 14px;background:#f5f5f5">Rate</th></tr>
+      <tr><td style="border:1px solid #ccc;padding:7px 14px">Previous Rate of Interest</td><td style="border:1px solid #ccc;padding:7px 14px;text-align:center"><b>${esc(String(d.oldRate))}% p.a.</b></td></tr>
+      <tr><td style="border:1px solid #ccc;padding:7px 14px">Revised Rate of Interest</td><td style="border:1px solid #ccc;padding:7px 14px;text-align:center"><b>${esc(String(d.newRate))}% p.a.</b></td></tr>
+      <tr><td style="border:1px solid #ccc;padding:7px 14px">Effective From</td><td style="border:1px solid #ccc;padding:7px 14px;text-align:center">${esc(String(d.rateDate))}</td></tr>
+    </table>
+    <p>The revised EMI schedule has been updated in your loan account with effect from the above date. <b>All Equated Monthly Instalments (EMIs) due from the effective date will be payable at the revised rate.</b> Prior repayments already made have been recorded at the rate prevailing at the time of payment and will not be affected by this revision.</p>
+    <p>This revision has been necessitated owing to the consecutive delay in repayment of EMIs and in exercise of the Society's right as provided under the loan agreement. We request you to regularise your loan account at the earliest to avoid further penal action.</p>
+    <p>Kindly update your payment instructions accordingly. For any clarification, please contact our office.</p>
+  </div>
+  <div class="sign">
+    <p>Yours faithfully,</p>
+    <br><br>
+    <p><b>__________________________</b></p>
+    <p>Authorised Signatory<br>ECOSMART Cooperative Credit Society</p>
+  </div>
+  <script>window.onload=()=>window.print()</script>
+  </body></html>`;
+  const w = window.open('', '_blank');
+  w.document.write(html);
+  w.document.close();
+}
+
+
 function promptAndPrintNotice(loanId, noticeType, overridePenaltyPct){
   const _today=new Date().toISOString().split('T')[0];
   const _nName=noticeType===1?'First Notice':noticeType===2?'Second Notice':'Final Notice';
