@@ -245,7 +245,7 @@ document.addEventListener('click',e=>{
     m_delete:deleteMember, ap_submit:submitApproval, ap_clear:clearApprovalForm, ap_clearall:clearApprovalView,
     r_load:()=>openLedger(val('r_LoanId').trim()), r_add:addReceipt,
     r_print:()=>printReceiptObj(lastReceipt), r_pdf:()=>pdfReceiptObj(lastReceipt),
-    r_min:minimiseLedger, rep_load:loadReport, rep_print:printReport,
+    r_min:minimiseLedger, rep_load:loadReport, rep_print:printReport, rep_audit:loadAudit,
     sh_add:addShare, sh_print:printShareReceipt,
     soc_save:socSave, soc_txn:socTxn, br_save:branchSave,
     set_save:saveSettings, hier_save:saveHierarchy, hier_reset:resetHierarchy,
@@ -669,6 +669,7 @@ function refresh(v, manual=false){
   if(v==='approvals')   loadApprovals();
   if(v==='reports'){
     repPeriodToggle();
+    document.querySelectorAll('.audit-only').forEach(e=>e.hidden=!AUDIT_ROLES.includes(session.role));
     if(!val('rep_from')){
       const now=new Date(); const fyYear=now.getMonth()>=3?now.getFullYear():now.getFullYear()-1;
       $('rep_from').value=`${fyYear}-04-01`; $('rep_to').value=now.toISOString().split('T')[0];
@@ -1020,6 +1021,8 @@ async function loadLedger(){
       ['Arrears / (Advance)',rupee(s.arrears)],['Next Due',s.nextDueDate+' · '+rupee(s.nextDueAmount)]]);
     $('r_addCard').hidden=(session.role==='Director');$('r_receiptBox').hidden=true;
     // ── Restructure badge ──────────────────────────────────────────
+    window._lastLedger=ledger;
+    _rcMountMenu();
     window._lastLedgerRemarks=String(ledger.loanRemarks||'');
     const _rBadge=document.getElementById('r_restructure_badge');
     if(_rBadge){
@@ -2550,6 +2553,7 @@ function _rsMountLoanActions(){
     const oc=b.getAttribute('onclick')||'';
     if(oc.indexOf('openRestructure(')>-1||oc.indexOf('openPrepayment(')>-1)b.remove();
   });
+  setTimeout(_rcMountMenu,0);
   if(document.getElementById('r_actions_wrap'))return;
   const anchor=document.getElementById('r_min');
   const parent=anchor?anchor.parentNode:head.querySelector('span');
@@ -2564,6 +2568,14 @@ function _rsMountLoanActions(){
     '</div>';
   parent.insertBefore(wrap,anchor||null);
 }
+function _rcMountMenu(){
+  const m=document.getElementById('r_actions_menu');if(!m)return;
+  const css='width:100%;text-align:left;border:0;border-top:1px solid #f1f5f9;border-radius:0;padding:10px 14px;color:#7c3aed;font-weight:600';
+  if(!$('r_rate_change'))m.insertAdjacentHTML('beforeend',`<button type="button" id="r_rate_change" class="ghost" hidden style="${css}" onclick="_rsPickAction('rate')">📈 Change interest rate</button><button type="button" id="r_rate_letter" class="ghost" hidden style="${css}" onclick="_rsPickAction('rateletter')">🖨 Print rate change letter</button>`);
+  const l=window._lastLedger||{};
+  $('r_rate_change').hidden=!RATE_ROLES.includes(session?.role)||l.loanStatus==='Closed';
+  $('r_rate_letter').hidden=!(l.rateChanges||[]).length;
+}
 function _rsToggleActions(ev){
   if(ev)ev.stopPropagation();
   const m=document.getElementById('r_actions_menu');if(!m)return;
@@ -2571,7 +2583,11 @@ function _rsToggleActions(ev){
 }
 function _rsPickAction(which){
   const m=document.getElementById('r_actions_menu');if(m)m.style.display='none';
-  if(which==='prepay')openPrepayment();else openRestructure();
+  const l=window._lastLedger||{};
+  if(which==='prepay')openPrepayment();
+  else if(which==='rate')openRateChange(curLoanId,l.borrower,l.ratePct,l.rateChanges);
+  else if(which==='rateletter')_rateLetter(curLoanId,l.borrower,l.rateChanges);
+  else openRestructure();
 }
 document.addEventListener('click',function(e){
   const m=document.getElementById('r_actions_menu');
@@ -2932,157 +2948,68 @@ async function loadOverdueLoans(minDays){
           +(l.daysMissed>=7 ?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#dc2626" onclick="promptAndPrintNotice('${esc(l.loanId)}',1,${l.penaltyRate||3})">1st Notice</button>`:'')+
           (l.daysMissed>=14?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#b45309" onclick="promptAndPrintNotice('${esc(l.loanId)}',2,${l.penaltyRate||3})">2nd Notice</button>`:'')+
           (l.daysMissed>=21?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7f1d1d" onclick="promptAndPrintNotice('${esc(l.loanId)}',3,${l.penaltyRate||3})">Final Notice</button>`:'')+
-          ((l.consecutiveMissed||0)>=2&&!l.rateIncreased?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="openRateIncreaseModal(${i})">📈 Increase Rate</button>`:'')+
-          (l.rateIncreased?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="printRateIncreaseLetterFromOverdue(${i})">🖨 Rate letter</button>`:'')+
+          (RATE_ROLES.includes(session?.role)&&((l.consecutiveMissed||0)>=2||(l.rateChanges||[]).length)?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="openRateIncreaseModal(${i})">${(l.rateChanges||[]).length?"Change rate":"📈 Increase Rate"}</button>`:'')+
+          ((l.rateChanges||[]).length?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="printRateIncreaseLetterFromOverdue(${i})">🖨 Rate letter</button>`:'')+
         `</div></td></tr>`;
     });
     el.innerHTML=h+'</tbody></table>';
   }catch(err){el.innerHTML=`<p class="err">${err.message}</p>`;}
 }
 
-// ── RATE INCREASE MODAL ───────────────────────────────────────────────
-let _rateIncreaseState = {};
-
-async function openRateIncreaseModal(idx) {
-  const loans = window._overdueLoans || [];
-  const l = loans[idx];
-  if (!l) { alert('Loan data not found. Please refresh.'); return; }
-  const currentRate = (Number(l.rateAnnual || 0) * 100).toFixed(2);
-  const today = new Date().toISOString().split('T')[0];
-  _rateIncreaseState = { loanId: l.loanId, currentRate, idx };
-
-  const html = `
-    <div style="padding:4px 0;font-size:13px;color:#374151">
-      <p><b>Loan:</b> ${esc(l.loanId)} — ${esc(l.borrower)}</p>
-      <p><b>Current Rate:</b> ${currentRate}% p.a.</p>
-      <div style="margin:12px 0">
-        <label style="display:block;font-weight:600;margin-bottom:4px">New Interest Rate (% p.a.)</label>
-        <input id="ri_newRate" type="number" step="0.01" min="0" max="100" value="${currentRate}"
-          style="width:140px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:14px">
-      </div>
-      <div style="margin:12px 0">
-        <label style="display:block;font-weight:600;margin-bottom:4px">Effective Date</label>
-        <input id="ri_effDate" type="date" value="${today}"
-          style="width:170px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:14px">
-      </div>
-      <div style="margin-top:10px">
-        <button class="btn-sm" onclick="_previewRateIncrease()">🔍 Preview New Schedule</button>
-      </div>
-      <div id="ri_preview" style="margin-top:14px"></div>
-    </div>`;
-
-  openModal('📈 Increase Interest Rate', html, [
-    { label: '✅ Confirm Rate Change', style: 'background:#7c3aed;color:#fff;border:none', onclick: '_confirmRateIncrease()' },
-    { label: 'Cancel', onclick: 'closeModal()' }
-  ]);
+// ── CHANGE INTEREST RATE (coming EMIs only) ───────────────────────────
+let _rc={};
+const RATE_ROLES=['Admin','CEO','BranchManager'];
+const _todayLocal=()=>{const n=new Date();return new Date(n.getTime()-n.getTimezoneOffset()*60000).toISOString().slice(0,10);};
+function openRateIncreaseModal(idx){const l=(window._overdueLoans||[])[idx];if(l)openRateChange(l.loanId,l.borrower,Number(l.rateAnnual||0)*100,l.rateChanges);}
+function openRateChange(loanId,borrower,ratePct,changes){
+  const cur=Math.round(ratePct*100)/100, orig=changes&&changes.length?Math.round(changes[0].from*10000)/100:null;
+  _rc={loanId,cur,preview:null};
+  openModal('Change interest rate — '+loanId,`<div style="font-size:13px;color:#374151">
+    <p style="margin:4px 0">${esc(borrower||'')}<br>Current rate: <b>${cur}% a year</b>${orig!==null&&orig!==cur?` (originally ${orig}%)`:''}</p>
+    <p style="margin:8px 0;color:#6b7280">Only EMIs due on or after the effective date change. EMIs before it, and what was paid for them, stay at the old rate.</p>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin:10px 0">
+      <label>New rate (% a year)<input id="ri_newRate" type="number" step="0.01" min="0.01" max="100" value="${orig!==null&&orig!==cur?orig:''}" oninput="_rcReset()"></label>
+      <label>Effective date<input id="ri_effDate" type="date" value="${_todayLocal()}" min="${_todayLocal()}" onchange="_rcReset()"></label></div>
+    <div style="display:flex;gap:8px"><button class="ghost" onclick="_previewRateIncrease()">Preview new EMIs</button>
+      <button class="primary" id="ri_confirm" disabled onclick="_confirmRateIncrease()">Confirm change</button></div>
+    <div id="ri_preview" style="margin-top:12px"></div></div>`);
 }
-
-async function _previewRateIncrease() {
-  const loanId = _rateIncreaseState.loanId;
-  const newRatePct = Number($('ri_newRate')?.value || 0);
-  const el = $('ri_preview');
-  if (!loanId || !newRatePct) { if(el) el.innerHTML='<p style="color:#dc2626">Enter a valid rate.</p>'; return; }
-  if(el) el.innerHTML = '<p style="color:#6b7280;font-size:12px">Computing preview…</p>';
-  try {
-    const res = await api('loan_rate_preview', { loanId, newRatePct });
-    const rows = res.schedule || [];
-    let t = `<div style="max-height:220px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;margin-top:4px">
-      <table style="width:100%;font-size:11px;border-collapse:collapse">
-        <thead><tr style="background:#f3f4f6;position:sticky;top:0">
-          <th style="padding:5px 8px;text-align:left">Date</th>
-          <th style="padding:5px 8px;text-align:right">EMI</th>
-          <th style="padding:5px 8px;text-align:right">Principal</th>
-          <th style="padding:5px 8px;text-align:right">Interest</th>
-        </tr></thead><tbody>`;
-    rows.slice(0,24).forEach((r,i)=>{
-      t += `<tr style="background:${i%2?'#fff':'#f9fafb'}">
-        <td style="padding:4px 8px">${r.date}</td>
-        <td style="padding:4px 8px;text-align:right">${rupee(r.emi)}</td>
-        <td style="padding:4px 8px;text-align:right">${rupee(r.principal)}</td>
-        <td style="padding:4px 8px;text-align:right">${rupee(r.interest)}</td>
-      </tr>`;
-    });
-    t += '</tbody></table></div>';
-    t += `<p style="font-size:11px;color:#7c3aed;margin-top:6px">New EMI: <b>${rupee(res.emi)}</b> for ${res.tenure} months</p>`;
-    if(el) el.innerHTML = t;
-  } catch(err) {
-    if(el) el.innerHTML = `<p style="color:#dc2626">${err.message}</p>`;
-  }
+function _rcReset(){_rc.preview=null;if($('ri_confirm'))$('ri_confirm').disabled=true;if($('ri_preview'))$('ri_preview').innerHTML='';}
+async function _previewRateIncrease(){
+  const el=$('ri_preview'),id=_rc.loanId;_rcReset();el.innerHTML='<p class="msg">Calculating…</p>';
+  const ask={loanId:id,newRatePct:Number(val('ri_newRate')),effectiveDate:val('ri_effDate')};
+  try{const r=await api('loan_rate_preview',ask);if(_rc.loanId!==id||!$('ri_preview'))return;
+    _rc.preview={...ask,expectEMI:r.newEMI};
+    el.innerHTML=`<div class="summary">${summaryHtml([['Rate',r.oldRatePct+'% → '+r.newRatePct+'%'],['First EMI at new rate',esc(r.firstEmiDate)],['EMI',rupee(r.oldEMI)+' → '+rupee(r.newEMI)],['EMIs left',r.emisLeft],['Balance to be paid',rupee(r.oldBalance)+' → '+rupee(r.newBalance)]])}</div>
+      <div style="max-height:260px;overflow:auto;margin-top:8px"><table class="au" style="font-size:12px"><thead><tr><th>Due date</th><th class="n">Principal</th><th class="n">Interest</th><th class="n">EMI</th></tr></thead><tbody>${r.schedule.map(x=>`<tr><td>${x.date}</td><td class="n">${rupee(x.principal)}</td><td class="n">${rupee(x.interest)}</td><td class="n"><b>${rupee(x.emi)}</b></td></tr>`).join('')}</tbody></table></div>`;
+    $('ri_confirm').disabled=false;
+  }catch(err){if($('ri_preview'))$('ri_preview').innerHTML=`<p class="err">${esc(err.message)}</p>`;}
 }
-
-async function _confirmRateIncrease() {
-  const { loanId } = _rateIncreaseState;
-  const newRatePct = Number($('ri_newRate')?.value || 0);
-  const effectiveDate = $('ri_effDate')?.value || new Date().toISOString().split('T')[0];
-  if (!loanId || !newRatePct) { alert('Enter a valid rate.'); return; }
-  if (!confirm(`Confirm rate change to ${newRatePct}% for ${loanId}?\nThis will update future EMIs only.`)) return;
-  try {
-    await api('loan_rate_increase', { loanId, newRatePct, effectiveDate });
-    closeModal();
-    alert(`Rate updated to ${newRatePct}% for ${loanId}. Future EMIs recalculated.`);
-    loadOverdueLoans(Number($('notice_days')?.value || 7));
-  } catch(err) {
-    alert('Error: ' + err.message);
-  }
+async function _confirmRateIncrease(){
+  if(!_rc.preview)return;const b=$('ri_confirm');b.disabled=true;b.textContent='Saving…';
+  try{const r=await api('loan_rate_increase',_rc.preview);closeModal();showToast(`${r.loanId}: rate is ${r.newRatePct}% from the EMI of ${r.firstEmiDate}`,'ok');
+    if(curLoanId===r.loanId&&!$('view-repayments').hidden)loadLedger();
+    if($('r_notices_list')&&!$('view-notices').hidden)loadOverdueLoans(Number(val('notice_days')||7));
+  }catch(err){b.textContent='Confirm change';if($('ri_preview'))$('ri_preview').innerHTML=`<p class="err">${esc(err.message)}</p>`;}
 }
-
-function printRateIncreaseLetterFromOverdue(idx) {
-  const loans = window._overdueLoans || [];
-  const l = loans[idx];
-  if (!l) { alert('Loan data not found.'); return; }
-  // Parse old/new rate from remarks: [RATE INCREASED from X% to Y% on date]
-  const match = (l.remarks || '').match(/RATE INCREASED from ([\d.]+)%\s+to\s+([\d.]+)%\s+on\s+(\S+)/);
-  const oldRate = match ? match[1] : (Number(l.rateAnnual||0)*100).toFixed(2);
-  const newRate = match ? match[2] : (Number(l.rateAnnual||0)*100).toFixed(2);
-  const rateDate = match ? match[3] : new Date().toISOString().split('T')[0];
-  _printRateIncreaseLetter({ loanId: l.loanId, borrower: l.borrower, oldRate, newRate, rateDate });
+function _rateLetter(loanId,borrower,changes){
+  if(!changes||!changes.length){alert('The rate of this loan has not been changed.');return;}
+  const c=changes[changes.length-1],pc=x=>Math.round(x*10000)/100,up=c.to>c.from;
+  const clause=prompt('Clause number in the loan agreement that allows a rate change (leave blank to print a blank line):','');
+  if(clause===null)return;
+  const d=s=>{const [y,m,dd]=s.split('-');return dd+'-'+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m-1]+'-'+y;};
+  const cell='border:1px solid #999;padding:7px 12px;text-align:left';
+  printDoc(`<div style="text-align:center;border-bottom:2px solid #333;padding-bottom:8px"><img src="${LOGO_URL}" style="width:54px;height:54px;object-fit:contain" onerror="this.style.display='none'"><div style="font-size:18px;font-weight:700">${esc(BANK)}</div>${HQ_ADDRESS?`<div style="font-size:10px">${esc(HQ_ADDRESS)}</div>`:''}</div>
+    <h3 style="text-align:center;margin:18px 0">Notice of Change in Interest Rate</h3>
+    <p>Date: ${d(_todayLocal())}<br>Loan No.: <b>${esc(loanId)}</b><br>Member: <b>${esc(borrower)}</b></p><p>Dear ${esc(borrower)},</p>
+    <p>Under clause <b>${esc(clause.trim())||'__________'}</b> of your loan agreement, the interest rate on this loan has been changed as follows:</p>
+    <table style="margin:14px 0"><tr><td style="${cell}">Previous rate</td><td style="${cell}"><b>${pc(c.from)}% a year</b></td></tr><tr><td style="${cell}">New rate</td><td style="${cell}"><b>${pc(c.to)}% a year</b></td></tr><tr><td style="${cell}">Applies to EMIs due from</td><td style="${cell}"><b>${d(c.date)}</b></td></tr></table>
+    ${up?'<p>The rate has been increased because EMIs on this loan were not paid on time.</p>':''}
+    <p>EMIs due before this date are not affected. Please collect the revised repayment schedule from our office, and contact us if you have any questions.</p>
+    <p style="margin-top:56px">Yours faithfully,</p><p style="margin-top:48px">Authorised Signatory<br>${esc(BANK)}</p>
+    <p style="margin-top:40px;border-top:1px dashed #999;padding-top:10px">Received by member (signature and date): ______________________________</p>`,'@page{size:A4;margin:2cm}','body{font-size:12.5px;line-height:1.6}');
 }
-
-function _printRateIncreaseLetter(d) {
-  const today = new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'long',year:'numeric'});
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
-  <style>
-    body{font-family:Georgia,serif;font-size:13px;line-height:1.7;color:#111;padding:48px 60px;max-width:700px;margin:auto}
-    h2{font-size:16px;text-align:center;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px}
-    .sub{text-align:center;font-size:12px;color:#555;margin-bottom:28px}
-    .ref{margin-bottom:18px}
-    .body{margin:18px 0}
-    .sign{margin-top:48px}
-    @media print{body{padding:0}}
-  </style></head><body>
-  <h2>ECOSMART COOPERATIVE CREDIT SOCIETY</h2>
-  <div class="sub">Rate Revision Notice</div>
-  <div class="ref">
-    <b>Date:</b> ${today}<br>
-    <b>Loan Account No.:</b> ${esc(d.loanId)}<br>
-    <b>Member Name:</b> ${esc(d.borrower)}
-  </div>
-  <p>Dear ${esc(d.borrower)},</p>
-  <div class="body">
-    <p>We write to inform you that as per the terms and conditions of your loan agreement and in accordance with the discretion vested with the Society under <b>Clause 7(b)</b> of the Loan Agreement, the rate of interest applicable to your loan account has been revised as under:</p>
-    <table style="border-collapse:collapse;margin:16px 0;width:100%">
-      <tr><th style="border:1px solid #ccc;padding:7px 14px;text-align:left;background:#f5f5f5">Particulars</th><th style="border:1px solid #ccc;padding:7px 14px;background:#f5f5f5">Rate</th></tr>
-      <tr><td style="border:1px solid #ccc;padding:7px 14px">Previous Rate of Interest</td><td style="border:1px solid #ccc;padding:7px 14px;text-align:center"><b>${esc(String(d.oldRate))}% p.a.</b></td></tr>
-      <tr><td style="border:1px solid #ccc;padding:7px 14px">Revised Rate of Interest</td><td style="border:1px solid #ccc;padding:7px 14px;text-align:center"><b>${esc(String(d.newRate))}% p.a.</b></td></tr>
-      <tr><td style="border:1px solid #ccc;padding:7px 14px">Effective From</td><td style="border:1px solid #ccc;padding:7px 14px;text-align:center">${esc(String(d.rateDate))}</td></tr>
-    </table>
-    <p>The revised EMI schedule has been updated in your loan account with effect from the above date. <b>All Equated Monthly Instalments (EMIs) due from the effective date will be payable at the revised rate.</b> Prior repayments already made have been recorded at the rate prevailing at the time of payment and will not be affected by this revision.</p>
-    <p>This revision has been necessitated owing to the consecutive delay in repayment of EMIs and in exercise of the Society's right as provided under the loan agreement. We request you to regularise your loan account at the earliest to avoid further penal action.</p>
-    <p>Kindly update your payment instructions accordingly. For any clarification, please contact our office.</p>
-  </div>
-  <div class="sign">
-    <p>Yours faithfully,</p>
-    <br><br>
-    <p><b>__________________________</b></p>
-    <p>Authorised Signatory<br>ECOSMART Cooperative Credit Society</p>
-  </div>
-  <script>window.onload=()=>window.print()</script>
-  </body></html>`;
-  const w = window.open('', '_blank');
-  w.document.write(html);
-  w.document.close();
-}
-
+function printRateIncreaseLetterFromOverdue(idx){const l=(window._overdueLoans||[])[idx];if(l)_rateLetter(l.loanId,l.borrower,l.rateChanges);}
 
 function promptAndPrintNotice(loanId, noticeType, overridePenaltyPct){
   const _today=new Date().toISOString().split('T')[0];
@@ -4076,6 +4003,124 @@ function printReport(){
   printDoc(hdr+grid+hqFoot,'@page{size:A4 landscape;margin:1cm}',css);
 }
 
+/* ── AUDIT REPORTS ───────────────────────────────────────────── */
+let _audit=null;
+const AUDIT_ROLES=['Admin','CEO','Director'];
+const _auStatus={ready:['Ready','#166534','#dcfce7'],check:['Review','#92400e','#fef3c7'],fill:['Fill in','#1e40af','#dbeafe']};
+function auditSetFY(back){
+  const now=new Date(), y=(now.getMonth()>=3?now.getFullYear():now.getFullYear()-1)-back;
+  $('rep_from').value=y+'-04-01';
+  $('rep_to').value=back?(y+1)+'-03-31':new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+}
+const _auAmt=v=>{ if(v===null||v===undefined||v==='')return''; const n=Number(v); if(!n)return'–';
+  const t=Math.abs(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}); return n<0?'('+t+')':t; };
+const _auCell=(v,t)=>(t==='n'||t==='b')?_auAmt(v):esc(v===null||v===undefined?'':v);
+function _auTable(s){
+  if(!s.rows.length)return'<p class="au-nil">NIL – no entries for this period.</p>';
+  const num=t=>(t==='n'||t==='b')?' class="n"':t==='i'?' class="i"':'';
+  let h='<table class="au"><thead><tr>'+s.cols.map(c=>`<th${num(c[1])}>${esc(c[0])}</th>`).join('')+'</tr></thead><tbody>';
+  s.rows.forEach((r,ri)=>{ const blank=r.every(c=>c===''||c===null);
+    h+=`<tr${blank?' class="blank"':s.bold.includes(ri)?' class="b"':''}>`+r.map((c,i)=>`<td${num(s.cols[i][1])}>${_auCell(c,s.cols[i][1])}</td>`).join('')+'</tr>'; });
+  if(s.totals)h+='<tr class="b tot">'+s.totals.map((c,i)=>`<td${num(s.cols[i][1])}>${_auCell(c,s.cols[i][1])}</td>`).join('')+'</tr>';
+  return h+'</tbody></table>';
+}
+async function loadAudit(){
+  const box=$('rep_grid'), btn=$('rep_audit'), fromDate=val('rep_from'), toDate=val('rep_to');
+  if(!fromDate||!toDate){box.innerHTML='<p class="err">Please select From and To dates.</p>';return;}
+  btn.disabled=true; _audit=null; box.innerHTML='<p class="msg">Preparing all audit reports…</p>';
+  try{ _audit=await api('audit_pack',{fromDate,toDate}); _renderAudit(); }
+  catch(err){ box.innerHTML=`<p class="err">${esc(err.message)}</p>`; }
+  finally{ btn.disabled=false; }
+}
+function _renderAudit(){
+  const {meta,summary:s,sections}=_audit, cnt=k=>sections.filter(x=>x.status===k).length;
+  let h=`<div class="au-top"><div><b style="font-size:1.1em">Audit reports</b><div class="au-sub">${esc(meta.periodText)}</div></div>
+    <div class="au-btns"><button class="primary" onclick="auditPrint()">Print all / Save PDF</button><button class="ghost" onclick="auditExcel()">Download Excel</button></div></div>`;
+  if(meta.shortened)h+=`<p class="au-warn">The To date is in the future, so figures are up to today, ${esc(meta.asOn)}.</p>`;
+  else if(!meta.fullYear)h+='<p class="au-sub" style="margin:0 0 8px">This is not a full financial year. For the annual audit choose 1 April to 31 March.</p>';
+  h+='<div class="au-figs">'+[['Net profit before provisions',s.profit],['Loans outstanding',s.loans],['Overdue',s.overdue],['Deposits and savings',s.deposits],['Share capital',s.share],['Bank Book difference',s.difference]]
+    .map(([k,v])=>`<div><span>${k}</span><b>₹ ${_auAmt(v)}</b></div>`).join('')+'</div>';
+  if(s.points)h+=`<p class="au-warn"><b>${s.points} point${s.points>1?'s':''} to clear before the audit.</b> <a href="#" onclick="auditToggle('points',true);return false">See the list</a></p>`;
+  h+=`<p class="au-sub" style="margin:0 0 4px">${cnt('ready')} ready, ${cnt('check')} to review, ${cnt('fill')} to fill in by hand.</p>`;
+  let g='';
+  sections.forEach(x=>{ if(x.group!==g){g=x.group;h+=`<h3 class="au-g">${esc(g)}</h3>`;}
+    const st=_auStatus[x.status];
+    h+=`<div class="au-row" id="au_${x.id}"><button class="au-name" onclick="auditToggle('${x.id}')"><b>${x.no}</b><span>${esc(x.title)}</span></button>
+      <span class="au-chip" style="color:${st[1]};background:${st[2]}">${st[0]}</span><button class="ghost au-p" onclick="auditPrint('${x.id}')">Print</button></div><div class="au-body" id="aub_${x.id}" hidden></div>`; });
+  $('rep_grid').innerHTML='<div class="au-wrap">'+h+'</div>';
+}
+function auditToggle(id,open){
+  const b=$('aub_'+id), s=_audit&&_audit.sections.find(x=>x.id===id); if(!b||!s)return;
+  if(open||b.hidden){ b.innerHTML=`<div class="au-sub">${esc(s.basis)}</div><div class="au-scroll">${_auTable(s)}</div>`+(s.note?`<p class="au-note">${esc(s.note)}</p>`:''); b.hidden=false; if(open)$('au_'+id).scrollIntoView({behavior:'smooth',block:'start'}); }
+  else { b.hidden=true; b.innerHTML=''; }
+}
+function auditPrint(id){
+  if(!_audit)return;
+  const {meta,sections}=_audit, list=id?sections.filter(s=>s.id===id):sections;
+  const head=(t,b)=>`<div class="ah"><div class="an">${esc(meta.bank)}</div><div class="at">${esc(t)}</div><div class="ab">${esc(b||'')}</div></div>`;
+  const sign=k=>k==='accounts'?'<div class="as"><div>Accountant</div><div>Chief Executive</div><div>Director</div><div>President</div><div>Auditor<br><small>As per my / our report of even date</small></div></div>'
+    :k==='board'?'<div class="as"><div>Chief Executive</div><div>Director</div><div>President</div><div>Date and seal</div></div>':'';
+  let h='';
+  if(!id){ let g='';
+    h+=`<section><div class="cov"><img src="${LOGO_URL}" onerror="this.style.display='none'"><div class="an" style="font-size:22px">${esc(meta.bank)}</div>${HQ_ADDRESS?`<div>${esc(HQ_ADDRESS)}</div>`:''}<div style="font-size:16px;font-weight:700;margin-top:16px">Statements, Schedules and Registers for Audit</div><div>${esc(meta.periodText)}</div></div>
+      <table class="au idx"><thead><tr><th>No.</th><th>Statement</th><th>Status</th></tr></thead><tbody>`+sections.map(s=>{let r='';if(s.group!==g){g=s.group;r=`<tr class="b"><td colspan="3">${esc(g)}</td></tr>`;}return r+`<tr><td>${s.no}</td><td>${esc(s.title)}</td><td>${_auStatus[s.status][0]}</td></tr>`;}).join('')+
+      `</tbody></table><p class="nt">Prepared from the society's app by ${esc(meta.by)} on ${esc(new Date(meta.at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}))}. Unaudited – for the use of the board and the auditor.</p></section>`; }
+  h+=list.map(s=>`<section class="${s.wide?'land':''}">${head(s.no+'. '+s.title,s.basis)}${_auTable(s)}${s.note?`<p class="nt">Note: ${esc(s.note)}</p>`:''}${sign(s.sign)}</section>`).join('');
+  const css=`body{font-size:10px;margin:0}table.au.idx td,table.au.idx th{padding:1.5px 5px;font-size:9px}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}section{break-after:page}section:last-child{break-after:auto}.land{page:land}
+    .ah,.cov{text-align:center;margin-bottom:8px}.cov{margin:20px 0}.cov img{width:64px;height:64px;object-fit:contain}.an{font-size:15px;font-weight:700}.at{font-size:12px;font-weight:700;margin-top:3px}.ab{font-size:10px;color:#333}
+    table.au{margin-top:4px;font-size:9.5px}.land table.au{font-size:8.5px}table.au th,table.au td{text-align:left;border:1px solid #888;padding:3px 5px;vertical-align:top;overflow-wrap:anywhere}table.au th{background:#eef1f7}
+    table.au th.n,table.au td.n,table.au th.i,table.au td.i{text-align:right}table.au td.n{white-space:nowrap}table.au tr{break-inside:avoid}.b td{font-weight:700}.tot td{border-top:2px solid #333}.blank td{height:20px}
+    .nt{font-size:9px;color:#333;margin:6px 0}.au-nil{padding:14px;border:1px solid #999;text-align:center}.as{display:flex;justify-content:space-between;gap:12px;margin-top:52px;text-align:center;break-inside:avoid}.as div{flex:1;border-top:1px solid #333;padding-top:4px}`;
+  printDoc(h,'@page{size:A4 portrait;margin:1.2cm}@page land{size:A4 landscape;margin:1cm}',css);
+}
+/* Small self-contained .xlsx writer: no outside library, so it also works offline once loaded */
+function _xlsxBlob(sheets){
+  const enc=new TextEncoder(), X=s=>String(s==null?'':s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const col=i=>{let s='';for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;};
+  const hd='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', files={};
+  sheets.forEach((sh,n)=>{
+    let d=''; sh.rows.forEach((r,ri)=>{ d+=`<row r="${ri+1}">`+r.map((c,ci)=>{ const a=col(ci)+(ri+1); if(c==null)return''; const st=c.s||0;
+      if(c.f)return`<c r="${a}" s="${st}"><f>${X(c.f)}</f><v>${c.v}</v></c>`; if(typeof c.v==='number')return`<c r="${a}" s="${st}"><v>${c.v}</v></c>`;
+      return`<c r="${a}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${X(c.v)}</t></is></c>`; }).join('')+'</row>'; });
+    files[`xl/worksheets/sheet${n+1}.xml`]=hd+`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0">${sh.freeze?`<pane ySplit="${sh.freeze}" topLeftCell="A${sh.freeze+1}" activePane="bottomLeft" state="frozen"/>`:''}</sheetView></sheetViews><cols>${sh.widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${d}</sheetData><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${sh.wide?'landscape':'portrait'}" fitToWidth="1" fitToHeight="0"/></worksheet>`; });
+  files['[Content_Types].xml']=hd+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheets.map((_,n)=>`<Override PartName="/xl/worksheets/sheet${n+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')+'</Types>';
+  files['_rels/.rels']=hd+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+  files['xl/workbook.xml']=hd+'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+sheets.map((s,n)=>`<sheet name="${X(s.name)}" sheetId="${n+1}" r:id="rId${n+1}"/>`).join('')+'</sheets></workbook>';
+  files['xl/_rels/workbook.xml.rels']=hd+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+sheets.map((_,n)=>`<Relationship Id="rId${n+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${n+1}.xml"/>`).join('')+`<Relationship Id="rId${sheets.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  const B='<border><left style="thin"><color rgb="FFBFC5D2"/></left><right style="thin"><color rgb="FFBFC5D2"/></right><top style="thin"><color rgb="FFBFC5D2"/></top><bottom style="thin"><color rgb="FFBFC5D2"/></bottom><diagonal/></border>';
+  const xf=(nf,f,fi,b,al)=>`<xf numFmtId="${nf}" fontId="${f}" fillId="${fi}" borderId="${b}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"${al||''}/></xf>`;
+  // styles: 0 plain · 1 title · 2 text · 3 amount · 4 header · 5 bold text · 6 bold amount · 7 note · 8 whole number
+  files['xl/styles.xml']=hd+'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00;(#,##0.00);&quot;-&quot;"/></numFmts><fonts count="4"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font><font><b/><sz val="13"/><name val="Arial"/></font><font><i/><sz val="9"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE8ECF4"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'+B+'</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9">'+
+    xf(0,0,0,0)+xf(0,2,0,0)+xf(0,0,0,1,' wrapText="1"')+xf(164,0,0,1)+xf(0,1,2,1,' wrapText="1"')+xf(0,1,0,1,' wrapText="1"')+xf(164,1,0,1)+xf(0,3,0,0)+xf(1,0,0,1)+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  const tab=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;tab[n]=c>>>0;}
+  const crc=u=>{let c=~0;for(let i=0;i<u.length;i++)c=tab[(c^u[i])&255]^(c>>>8);return(~c)>>>0;};
+  const parts=[],cen=[];let off=0; const le=(...a)=>{const o=[];a.forEach(([v,n])=>{for(let i=0;i<n;i++)o.push((v>>>(8*i))&255);});return new Uint8Array(o);};
+  Object.entries(files).forEach(([nm,tx])=>{const nb=enc.encode(nm),u=enc.encode(tx),c=crc(u),co=[[20,2],[0x800,2],[0,2],[0,2],[0x5b21,2],[c,4],[u.length,4],[u.length,4],[nb.length,2],[0,2]];
+    parts.push(le([0x04034b50,4],...co),nb,u);cen.push(le([0x02014b50,4],[20,2],...co,[0,2],[0,2],[0,2],[0,4],[off,4]),nb);off+=30+nb.length+u.length;});
+  const cl=cen.reduce((a,x)=>a+x.length,0),n=Object.keys(files).length;
+  return new Blob([...parts,...cen,le([0x06054b50,4],[0,2],[0,2],[n,2],[n,2],[cl,4],[off,4],[0,2])],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function _auditSheets(){
+  const {meta,sections}=_audit, colL=i=>String.fromCharCode(65+i), used=new Set(), T=(v,s)=>({v,s});
+  const nameOf=s=>{let n=(s.no+' '+s.title).replace(/[\[\]:*?\/\\']/g,' ').slice(0,31).trim();while(used.has(n.toLowerCase()))n=n.slice(0,28)+' '+used.size;used.add(n.toLowerCase());return n;};
+  const out=sections.map(s=>{
+    const rows=[[T(meta.bank,1)],[T(s.no+'. '+s.title,1)],[T(s.basis,7)],s.cols.map(c=>T(c[0],4))], first=rows.length+1;
+    s.rows.forEach((r,ri)=>rows.push(r.map((c,i)=>{const t=s.cols[i][1],b=s.bold.includes(ri),m=t==='n'||t==='b';
+      if(c===null||c==='')return T('',m?3:2); if(m)return T(Number(c),b?6:3); if(t==='i'&&!isNaN(Number(c)))return T(Number(c),8); return T(c,b?5:2);})));
+    if(!s.rows.length)rows.push([T('NIL – no entries for this period.',2)]);
+    if(s.totals)rows.push(s.totals.map((c,i)=>typeof c==='number'?{v:c,s:6,f:`SUM(${colL(i)}${first}:${colL(i)}${first+s.rows.length-1})`}:T(c,5)));
+    if(s.note)rows.push([],[T('Note: '+s.note,7)]);
+    if(s.sign)rows.push([],[],[],s.sign==='accounts'?[T('Accountant / Chief Executive',7),null,T('Director / President / Auditor',7)]:[T('Chief Executive',7),null,T('Director / President',7)]);
+    const widths=s.cols.map((c,i)=>{const longest=Math.max(...s.rows.slice(0,300).map(r=>c[1]==='n'||c[1]==='b'?16:String(r[i]==null?'':r[i]).length),Math.min(c[0].length,18),9);return Math.min(longest+2,46);});
+    return{name:nameOf(s),rows,widths,freeze:4,wide:s.wide}; });
+  out.unshift({name:'Index',freeze:4,widths:[8,60,12],rows:[[T(meta.bank,1)],[T('Audit reports: '+meta.periodText,1)],[T('Unaudited – for the use of the board and the auditor',7)],['No.','Statement','Status'].map(x=>T(x,4)),...sections.map(s=>[T(s.no,2),T(s.title,2),T(_auStatus[s.status][0],2)])]});
+  return out;
+}
+function auditExcel(){
+  if(!_audit)return; const a=document.createElement('a'), u=URL.createObjectURL(_xlsxBlob(_auditSheets()));
+  a.href=u; a.download=`Audit_Reports_${_audit.meta.from}_to_${_audit.meta.to}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),30000);
+}
+
 /* ── SOCIETY ─────────────────────────────────────────────────── */
 // Store all society txns for client-side filter/search
 let socAllTxns = [];
@@ -4764,7 +4809,7 @@ async function resetAll(){
 }let receiptSortOrder='desc';
 
 /* ── BUILD STAMP — shown at the bottom of the left menu so you can see which version is running ── */
-const APP_BUILD='2026-10-24-c';
+const APP_BUILD='2026-12-26-b';
 (function(){
   const n=document.getElementById('nav');
   if(n&&!document.getElementById('build_stamp')){
