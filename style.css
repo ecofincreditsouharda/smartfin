@@ -420,3 +420,25 @@ section.view{animation:fadeIn .18s cubic-bezier(.4,0,.2,1)}
 
 /* ── PROFILE CARD ───────────────────────────────────────────────── */
 .card.narrow.profile-card{max-width:480px}
+
+/* ── Audit reports ── */
+.au-top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0}
+.au-btns{display:flex;gap:8px;flex-wrap:wrap}
+.au-sub{font-size:12px;color:#5b6474}
+.au-warn{font-size:13px;background:#fef9e7;border:1px solid #f3e3ae;color:#6b4e00;border-radius:8px;padding:8px 12px;margin:0 0 10px}
+.au-figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}
+.au-figs div{border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.au-figs span{display:block;font-size:11px;color:#5b6474}.au-figs b{font-size:14px;font-variant-numeric:tabular-nums}
+.au-g{font-size:13px;margin:16px 0 4px;color:#334155}
+.au-row{display:flex;align-items:center;gap:10px;border-top:1px solid var(--border);padding:4px 0}
+.au-row .au-name{flex:1;min-width:0;display:flex;gap:10px;background:none;border:0;text-align:left;padding:7px 4px;color:inherit;font:inherit;cursor:pointer;box-shadow:none}
+.au-row .au-name:hover span{text-decoration:underline}.au-row .au-name b{width:30px;flex:none;color:#64748b}
+.au-chip{font-size:11px;font-weight:700;border-radius:20px;padding:2px 9px;white-space:nowrap}
+.au-row .au-p{font-size:12px;padding:4px 10px}
+.au-body{padding:4px 0 14px 4px}.au-scroll{overflow:auto;max-height:460px;margin-top:4px}
+.au-note{font-size:12px;color:#5b6474;margin:6px 0 0}.au-nil{color:#5b6474;font-size:13px}
+table.au td,table.au th{text-align:left}table.au .n,table.au .i{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+table.au .b td{font-weight:700}table.au .blank td{height:24px}
+.report:has(.au-wrap){max-height:none;overflow:visible}.au-wrap{padding:4px 14px 14px}
+.report table.au td:first-child,.report table.au th:first-child{position:static}
+.report table.au td{white-space:normal;min-width:70px}.report table.au .n,.report table.au .i{white-space:nowrap}
