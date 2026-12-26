@@ -596,8 +596,10 @@ GRANT ALL ON public.share_txns TO service_role;</pre>
         </select></label>
         <label>From Date<input id="rep_from" type="date" /></label>
         <label>To Date<input id="rep_to" type="date" /></label></div>
+        <div class="audit-only" hidden style="font-size:12px;margin:2px 0 6px">Set dates: <a href="#" onclick="auditSetFY(0);return false">This financial year</a> · <a href="#" onclick="auditSetFY(1);return false">Last financial year</a></div>
         <div class="actions"><button id="rep_load" class="primary">Load</button>
-          <button id="rep_print" class="ghost">Print (A4 landscape)</button></div>
+          <button id="rep_print" class="ghost">Print (A4 landscape)</button>
+          <button id="rep_audit" class="primary audit-only" hidden>Audit Reports (all)</button></div>
         <div id="rep_grid" class="report scrolly"></div></div>
     </section>
 
