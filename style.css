@@ -442,3 +442,25 @@ table.au .b td{font-weight:700}table.au .blank td{height:24px}
 .report:has(.au-wrap){max-height:none;overflow:visible}.au-wrap{padding:4px 14px 14px}
 .report table.au td:first-child,.report table.au th:first-child{position:static}
 .report table.au td{white-space:normal;min-width:70px}.report table.au .n,.report table.au .i{white-space:nowrap}
+
+/* ── Dialogs ── */
+#ui-dialog{position:fixed;inset:0;z-index:10050;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(26,34,53,.48)}
+.ui-box{background:#fff;border-radius:var(--r);width:100%;max-width:420px;max-height:88vh;overflow:auto;padding:22px 24px;box-shadow:0 24px 64px rgba(26,34,53,.22)}
+.ui-box h3{font-size:17px;margin:0 0 8px;color:var(--head)}
+.ui-box p{margin:0 0 14px;font-size:14px;line-height:1.55;white-space:pre-line;overflow-wrap:anywhere}
+.ui-box .ui-note,.ui-note{font-size:13px;color:#5b6474;margin:0 0 14px}
+.ui-box .ui-err{color:var(--danger);font-size:13px;margin:-6px 0 12px}
+.ui-facts{margin:0 0 14px;border:1px solid var(--border);border-radius:var(--r-sm)}
+.ui-facts div{display:flex;justify-content:space-between;gap:16px;padding:8px 12px;font-size:13px}
+.ui-facts div+div{border-top:1px solid var(--border)}
+.ui-facts dt{color:#5b6474}.ui-facts dd{margin:0;font-weight:700;color:var(--head);text-align:right;overflow-wrap:anywhere}
+.ui-value{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--chip-bg);border-radius:var(--r-sm);padding:12px 14px;margin:0 0 14px}
+.ui-value code{font:700 18px/1.3 ui-monospace,Consolas,monospace;color:var(--head);overflow-wrap:anywhere;user-select:all}
+.ui-field{display:block;margin:0 0 14px}.ui-field input{width:100%;margin-top:4px}
+.ui-btns{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.ui-btns button{min-height:38px}button.primary.danger{background:var(--danger)}button.primary.danger:hover{background:#b3261e}
+#ui-dialog button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.rc-toast{position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:9999;background:#fff;border:1px solid var(--border);border-radius:var(--r);box-shadow:var(--shadow-md);padding:14px 22px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:13px;min-width:240px}
+.rc-toast b{font-size:15px;color:var(--ok)}
+.sh-none{color:#9a5b00}#sh_summary_list small{color:#5b6474}
+.ui-note.warn{color:#b3261e}
