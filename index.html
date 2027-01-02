@@ -127,7 +127,7 @@
       </div>
       </div><!-- end members-panel-add-member -->
       <div id="members-panel-members-list" style="display:none">
-        <div class="card"><div class="card-head"><h2>Members List</h2><span style="display:flex;gap:8px"><button class="ghost" onclick="printMemberList()">Print List</button><button class="ghost" onclick="downloadMembersCSV()">⬇ CSV</button><button class="ghost" onclick="loadMembersList()">Refresh</button></span></div>
+        <div class="card"><div class="card-head"><h2>Members List</h2><span style="display:flex;gap:8px"><button class="ghost" onclick="printMemberList()">Print List</button><button class="ghost" onclick="downloadMembersCSV()">CSV</button><button class="ghost" onclick="loadMembersList()">Refresh</button></span></div>
           <div class="grid" style="margin-bottom:10px"><label>Search<input id="m_search" placeholder="name · member ID · phone" oninput="filterMembersList()" /></label></div>
           <div class="scrolly-list" id="m_list"></div>
         </div>
@@ -139,7 +139,7 @@
           <div class="scrolly-list" id="m_def_list"></div>
         </div>
       </div><!-- end members-panel-defranchised -->
-      <div class="card" id="m_card" hidden><div class="card-head"><h2>Member details</h2><span><button class="ghost" id="m_print_detail">🖨 Print</button><button class="ghost" style="color:#dc2626" id="m_delete">🗑 Delete</button><button class="ghost" id="m_close">✕ Close</button></span></div><div id="m_detail"></div></div>
+      <div class="card" id="m_card" hidden><div class="card-head"><h2>Member details</h2><span><button class="ghost" id="m_print_detail">Print</button><button class="ghost" style="color:#dc2626" id="m_delete">Delete</button><button class="ghost" id="m_close">Close</button></span></div><div id="m_detail"></div></div>
     </section>
 
     <!-- LOANS -->
@@ -323,10 +323,10 @@
           <span style="display:flex;gap:6px;margin-left:auto">
             <button class="ghost" onclick="loadLedger()">Refresh</button>
             <span id="r_actions_wrap" style="position:relative;display:inline-block">
-              <button type="button" class="ghost" id="r_actions_btn" style="font-weight:600;color:#1d4ed8" onclick="_rsToggleActions(event)">⚙ Loan actions ▾</button>
+              <button type="button" class="ghost" id="r_actions_btn" style="font-weight:600;color:#1d4ed8" onclick="_rsToggleActions(event)">Loan actions ▾</button>
               <div id="r_actions_menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;min-width:210px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);z-index:50;overflow:hidden">
-                <button type="button" class="ghost" style="display:block;width:100%;text-align:left;border:0;border-radius:0;padding:10px 14px;color:#d97706;font-weight:600" onclick="_rsPickAction('prepay')">💰 Prepayment / Preclosure</button>
-                <button type="button" class="ghost" style="display:block;width:100%;text-align:left;border:0;border-top:1px solid #f1f5f9;border-radius:0;padding:10px 14px;color:#1d4ed8;font-weight:600" onclick="_rsPickAction('restructure')">🔄 Restructure loan</button>
+                <button type="button" class="ghost" style="display:block;width:100%;text-align:left;border:0;border-radius:0;padding:10px 14px;color:#d97706;font-weight:600" onclick="_rsPickAction('prepay')">Prepayment / Preclosure</button>
+                <button type="button" class="ghost" style="display:block;width:100%;text-align:left;border:0;border-top:1px solid #f1f5f9;border-radius:0;padding:10px 14px;color:#1d4ed8;font-weight:600" onclick="_rsPickAction('restructure')">Restructure loan</button>
               </div>
             </span>
             <button class="ghost" id="r_min">Minimise</button>
@@ -336,7 +336,7 @@
       <div class="card add-only" id="r_restructCard" hidden></div>
       <!-- PREPAYMENT CARD -->
       <div class="card add-only" id="r_prepCard" hidden>
-        <h2>💰 Prepayment / Preclosure</h2>
+        <h2>Prepayment / Preclosure</h2>
         <div class="grid">
           <label>Outstanding Principal (₹)<input id="pp_principal" type="number" placeholder="Auto-filled from balance" oninput="calcPrepayment()" /></label>
           <label>Prepayment Interest Rate (%)<input id="pp_interest_rate" type="number" placeholder="e.g. 2" step="0.01" value="0" oninput="calcPrepayment()" /></label>
@@ -371,7 +371,7 @@
         <div id="r_receiptBox" hidden><div id="r_receiptView" class="summary"></div>
           <div class="actions">
             <button class="ghost" id="r_print">Print receipt</button>
-            <button class="ghost" id="r_pdf" style="display:none">📄 Save as PDF</button>
+            <button class="ghost" id="r_pdf" style="display:none">Save as PDF</button>
           </div>
         </div></div>
       <div class="card" id="r_recCard" hidden>
@@ -501,7 +501,7 @@
             <button class="ghost" id="sh_hist_toggle" onclick="toggleSection('sh_hist',this)">Show History</button>
           </span>
         </div>
-        <div class="grid" style="margin:6px 0 4px"><label style="margin:0">Search<input id="sh_search" placeholder="member ID · name · branch" oninput="filterShareSummary(this.value)" /></label></div>
+        <div class="grid" style="margin:6px 0 4px"><label style="margin:0">Search<input id="sh_search" placeholder="member ID · name · branch" oninput="filterShareSummary()" /></label><label style="margin:0">Show<select id="sh_show" onchange="filterShareSummary()"><option value="all">All members</option><option value="yes">With share capital</option><option value="no">Not recorded</option></select></label></div>
         <div class="scrolly-list" id="sh_summary_list"></div>
         <div id="sh_hist" style="display:none">
           <h3 style="margin:14px 0 8px;font-size:13px;color:#5b6472">Transaction History</h3>
@@ -565,7 +565,7 @@ GRANT ALL ON public.share_txns TO service_role;</pre>
         <div id="e_voucherBox" hidden><div id="e_voucherView" class="summary"></div>
           <button class="ghost" id="e_print">Print voucher</button></div></div>
       <div class="card">
-        <div class="card-head"><h2>Expenses</h2><span style="display:flex;gap:8px"><button class="ghost" onclick="printSelectedVouchers()">🖨 Print selected</button><button class="ghost" onclick="printTable('Expenses',getCurrentTableHtml('e_list'))">Print list</button><button class="ghost" data-refresh="expenses">Refresh</button></span></div>
+        <div class="card-head"><h2>Expenses</h2><span style="display:flex;gap:8px"><button class="ghost" onclick="printSelectedVouchers()">Print selected</button><button class="ghost" onclick="printTable('Expenses',getCurrentTableHtml('e_list'))">Print list</button><button class="ghost" data-refresh="expenses">Refresh</button></span></div>
         <div class="grid" style="margin:6px 0 4px;grid-template-columns:1fr 1fr 1fr auto">
           <label style="margin:0">Search<input id="e_search" placeholder="category · description · branch" /></label>
           <label style="margin:0">From<input id="e_from" type="date" /></label>
@@ -730,7 +730,7 @@ GRANT ALL ON public.share_txns TO service_role;</pre>
       </div>
       <div class="card admin-only"><div class="card-head"><h2>Users</h2><span style="display:flex;gap:8px"><button class="ghost" onclick="printTable('Users',getCurrentTableHtml('u_list'))">Print</button><button class="ghost" data-refresh="users">Refresh</button></span></div><div class="scrolly-list" id="u_list"></div></div>
       <div class="card admin-only danger-card">
-        <h2 style="color:#c0392b">⚠ Danger Zone — Reset All Data</h2>
+        <h2 style="color:#c0392b">Danger Zone — Reset All Data</h2>
         <p style="color:#5b6472;font-size:13px">Permanently deletes <b>all transactions</b>. User accounts are preserved.</p>
         <div class="grid"><label>Type RESET to confirm<input id="reset_confirm" placeholder="type RESET" /></label></div>
         <div class="actions"><button id="reset_go" class="primary" style="background:#c0392b">Delete all data</button><span id="reset_msg" class="msg"></span></div></div>
@@ -756,7 +756,7 @@ GRANT ALL ON public.share_txns TO service_role;</pre>
           <button class="ghost" style="color:#dc2626;border-color:#fecaca;font-size:12px" onclick="deleteActivityRange()">Delete This Range</button>
           <span style="font-size:11px;color:#9ca3af">Deletes ALL data (loans, repayments, members, etc.) created in this period.</span>
         </div>
-          <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"><span style="font-size:12px;font-weight:600;color:#d97706">↩ Restore:</span><input id="act_restore_batch" placeholder="Paste Restore Key (Batch ID)" style="font-size:12px;padding:4px 8px;border:1px solid #fcd34d;border-radius:6px;flex:1;min-width:200px" /><button class="ghost" style="color:#d97706;border-color:#fcd34d;font-size:12px" onclick="restoreRange(document.getElementById('act_restore_batch').value.trim())">Restore</button></div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"><span style="font-size:12px;font-weight:600;color:#d97706">Restore:</span><input id="act_restore_batch" placeholder="Paste Restore Key (Batch ID)" style="font-size:12px;padding:4px 8px;border:1px solid #fcd34d;border-radius:6px;flex:1;min-width:200px" /><button class="ghost" style="color:#d97706;border-color:#fcd34d;font-size:12px" onclick="restoreRange(document.getElementById('act_restore_batch').value.trim())">Restore</button></div>
         <div id="act_setup_msg" hidden style="background:#fef3c7;border-radius:8px;padding:14px;margin-bottom:12px">
           <b>Setup required:</b> Run this SQL in Supabase:
           <pre style="background:#f8f9fb;padding:10px;border-radius:6px;font-size:11px;margin-top:8px;overflow:auto">CREATE TABLE IF NOT EXISTS public.audit_log (
@@ -891,9 +891,9 @@ GRANT ALL ON public.audit_log TO service_role;</pre>
     <section class="view" id="view-interest-detail" hidden>
       <div class="card">
         <div class="card-head">
-          <h2>📊 Monthly Interest Earned — Per Loan</h2>
+          <h2>Monthly Interest Earned — Per Loan</h2>
           <span style="display:flex;gap:8px;align-items:center">
-            <button class="ghost" onclick="window.print()">🖨 Print</button>
+            <button class="ghost" onclick="window.print()">Print</button>
             <button class="ghost" onclick="showView('dashboard')">← Back to Dashboard</button>
           </span>
         </div>
