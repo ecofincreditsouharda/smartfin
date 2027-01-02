@@ -63,7 +63,7 @@ async function api(action, payload={}) {
     console.error('[API]', action, err);
     const msg = err.message || '';
     if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('Load failed') || msg.includes('fetch')) {
-      throw new Error('Cannot reach server.\n\nOpen browser DevTools (F12) → Console to see the real error.\n\nMost likely: re-deploy the Supabase function:\n  supabase functions deploy api');
+      throw new Error('Cannot reach the server. Check your internet connection and try again. If it continues, tell your administrator.');
     }
     throw err;
   }
@@ -299,6 +299,7 @@ async function forceRefresh(){
   setTimeout(()=>location.reload(true),800);
 }
 function logout(){
+  if(_uiClose)_uiClose(null);closeModal();   // never leave a pop-up (or a password) on screen after signing out
   clearTimeout(idleTimer);localStorage.removeItem('coop_token');session=null;
   $('app').hidden=true;$('splash').hidden=false;$('gate').hidden=true;
   $('loginMsg').textContent='';
@@ -420,19 +421,64 @@ async function start(user){
   showView('dashboard');
 }
 
+/* ── DIALOGS ─────────────────────────────────────────────────────
+   One look for every message, question and small form. Use these instead of the browser's own pop-ups.
+   await uiAlert(message, title)              → true
+   await uiConfirm({title,message,...})       → true / false
+   await uiPrompt({title,message,label,...})  → text, or null if cancelled
+   uiSecret({title,message,value})            → shows a password with a Copy button             */
+let _uiClose=null;
+function _uiDialog(o){
+  if(_uiClose)_uiClose(null);
+  return new Promise(resolve=>{
+    const back=document.activeElement, d=document.createElement('div');
+    d.id='ui-dialog'; d.setAttribute('role',o.input?'dialog':'alertdialog'); d.setAttribute('aria-modal','true'); d.setAttribute('aria-labelledby','ui-title'); d.setAttribute('aria-describedby','ui-msg');
+    d.innerHTML='<form class="ui-box" novalidate><h3 id="ui-title"></h3><p id="ui-msg"></p>'+
+      (o.facts?'<dl class="ui-facts">'+o.facts.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v==null||v===''?'—':v)}</dd></div>`).join('')+'</dl>':'')+
+      (o.value!==undefined?'<div class="ui-value"><code id="ui-val"></code><button type="button" class="ghost" id="ui-copy">Copy</button></div>':'')+
+      (o.input?`<label class="ui-field"><span></span><input id="ui-input" autocomplete="off" type="${o.input.type||'text'}"></label><p class="ui-err" id="ui-err" hidden></p>`:'')+
+      '<p class="ui-note" id="ui-note"></p><div class="ui-btns">'+(o.cancel===false?'':'<button type="button" class="ghost" id="ui-cancel"></button>')+`<button type="submit" class="primary${o.danger?' danger':''}" id="ui-ok"></button></div></form>`;
+    const q=s=>d.querySelector(s), put=(s,t)=>{const e=q(s);if(!e)return;if(t)e.textContent=t;else e.remove();};
+    put('#ui-title',o.title||'Please check'); put('#ui-msg',o.message); put('#ui-note',o.note);
+    if(!o.note||o.danger){const n=q('#ui-note');if(n)n.classList.add('warn');}
+    if(q('#ui-cancel'))q('#ui-cancel').textContent=o.cancel||'Cancel';
+    q('#ui-ok').textContent=o.ok||'OK';
+    if(o.value!==undefined)q('#ui-val').textContent=o.value;
+    if(o.input){q('.ui-field span').textContent=o.input.label||'';const i=q('#ui-input');i.value=o.input.value||'';i.placeholder=o.input.placeholder||'';}
+    const done=v=>{ if(_uiClose!==done)return; _uiClose=null; document.removeEventListener('keydown',key,true); d.remove(); if(back&&back.isConnected&&back.focus)back.focus({preventScroll:true}); resolve(v); };
+    const no=()=>done(o.input?null:o.cancel===false?true:false);
+    const key=e=>{
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();no();}
+      else if(e.key==='Tab'){const f=[...d.querySelectorAll('input,button')],i=f.indexOf(document.activeElement);e.preventDefault();f[(i+(e.shiftKey?-1:1)+f.length)%f.length].focus();}
+    };
+    q('form').addEventListener('submit',e=>{e.preventDefault();
+      if(o.input){const v=q('#ui-input').value.trim(),bad=o.input.check&&o.input.check(v);if(bad){const x=q('#ui-err');x.textContent=bad;x.hidden=false;q('#ui-input').focus();return;}return done(v);}
+      done(true);});
+    if(q('#ui-cancel'))q('#ui-cancel').addEventListener('click',no);
+    if(q('#ui-copy'))q('#ui-copy').addEventListener('click',async e=>{
+      try{await navigator.clipboard.writeText(o.value);e.target.textContent='Copied';}
+      catch(x){const r=document.createRange();r.selectNodeContents(q('#ui-val'));const s=getSelection();s.removeAllRanges();s.addRange(r);e.target.textContent='Selected';}});
+    d.addEventListener('mousedown',e=>{if(e.target===d&&o.value===undefined)no();});
+    document.addEventListener('keydown',key,true);
+    document.body.appendChild(d); _uiClose=done;
+    (q('#ui-input')||(o.danger&&q('#ui-cancel'))||q('#ui-ok')).focus();
+  });
+}
+const uiAlert=(message,title,facts)=>_uiDialog({title,message,facts,cancel:false});
+const uiConfirm=o=>_uiDialog({title:'Please confirm',...o}).then(v=>v===true);
+const uiPrompt=o=>_uiDialog({...o,input:{type:o.type,label:o.label,value:o.value,placeholder:o.placeholder,check:o.check},value:undefined});
+const uiSecret=o=>_uiDialog({...o,cancel:false,ok:'Done'});
+
 /* ── RECEIPT TOAST ─────────────────────────────────────────── */
 function showReceiptToast(receipt){
   const existing=document.getElementById('receipt_toast');
   if(existing) existing.remove();
   const d=document.createElement('div');
   d.id='receipt_toast';
-  d.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#fff;border:2px solid #16a34a;border-radius:14px;padding:16px 24px;z-index:9999;box-shadow:0 8px 32px rgba(0,0,0,.18);text-align:center;min-width:260px;animation:slideDown .3s ease';
-  d.innerHTML='<div style="font-size:28px;margin-bottom:6px">✅</div>'+
-    '<div style="font-size:16px;font-weight:700;color:#16a34a;margin-bottom:4px">Receipt Added</div>'+
-    '<div style="font-size:13px;font-weight:600;color:#0f172a;font-family:monospace">'+esc(receipt.receiptNo||'')+'</div>'+
-    '<div style="font-size:12px;color:#6b7280;margin-top:4px">'+rupee(receipt.amount||0)+' · '+esc(receipt.mode||'')+'</div>';
+  d.className='rc-toast';
+  d.innerHTML='<b>Receipt added</b><span>'+esc(receipt.receiptNo||'')+'</span><span>'+rupee(receipt.amount||0)+(receipt.mode?' · '+esc(receipt.mode):'')+'</span>';
   document.body.appendChild(d);
-  setTimeout(()=>{d.style.animation='slideUp .3s ease';setTimeout(()=>d.remove(),300);},3000);
+  setTimeout(()=>d.remove(),3500);
 }
 
 /* ── LOANS + MEMBERS SUB-TABS ─────────────────────────────── */
@@ -577,21 +623,11 @@ function loadDefranchisedList(){
   }).catch(err=>{el.innerHTML='<p class="err">'+err.message+'</p>';});
 }
 async function toggleDefranchise(memberId, name, isCurrentlyDefranchised){
-  const action=isCurrentlyDefranchised?'Reinstate':'Defranchise';
-  const colour=isCurrentlyDefranchised?'#16a34a':'#dc2626';
-  const msg=isCurrentlyDefranchised
-    ?'Member <b>'+esc(name)+'</b> will be reinstated as an active member.'
-    :'Member <b>'+esc(name)+'</b> will be marked as <b>Defranchised</b>. Their name stays in the list but highlighted in red.';
-  window._defParams={mid:memberId,def:defranchise};
-  openModal(action+' Member',
-    '<div style="padding:4px 0">'+
-    '<div style="text-align:center;font-size:36px;margin-bottom:10px">'+(isCurrentlyDefranchised?'✅':'⚠️')+'</div>'+
-    '<p style="font-size:13px;color:#374151;text-align:center;margin-bottom:14px">'+msg+'</p>'+
-    '<div style="display:flex;gap:10px;justify-content:flex-end">'+
-      '<button class="ghost" onclick="closeModal()">Cancel</button>'+
-      '<button class="primary" style="background:'+colour+'" onclick="_defParams&&confirmDefranchise(_defParams.mid,_defParams.def)">'+action+'</button>'+
-    '</div></div>'
-  );
+  const back=isCurrentlyDefranchised;
+  if(!await uiConfirm({title:back?'Reinstate member':'Defranchise member',
+    message:back?`${name} (${memberId}) will be an active member again.`:`${name} (${memberId}) will be marked as defranchised. The name stays in the list, shown in red.`,
+    ok:back?'Reinstate':'Defranchise',danger:!back})) return;
+  return confirmDefranchise(memberId,!back);
 }
 async function confirmDefranchise(memberId, defranchise){
   try{
@@ -895,7 +931,7 @@ function clearForm(section){
   if(section==='members'&&$('m_Photo'))$('m_Photo').value='';
   if(section==='loans'){$('l_add').hidden=true;if($('l_schedCard'))$('l_schedCard').hidden=true;$('l_msg').textContent='';if($('l_NewIdWrap'))$('l_NewIdWrap').style.display='none';}
   if(section==='deposits'){$('d_add').hidden=true;if($('d_prev'))$('d_prev').innerHTML='';$('d_msg').textContent='';}
-  if(section==='members'){$('m_msg').textContent='';clearEdit();}
+  if(section==='members'){$('m_msg').textContent='';clearEdit();if($('m_ShareCapitalMember')){$('m_ShareCapitalMember').value='No';toggleShareCapital('No');}}
   if(section==='passbook'){$('pb_summary').innerHTML='';if($('pb_rows'))$('pb_rows').innerHTML='';}
 }
 const EDIT_BTN={loans:'l_add',deposits:'d_add',expenses:'e_add',member:'m_add',savings:'s_open'};
@@ -934,7 +970,7 @@ async function startEdit(key,id){
     $(EDIT_MSG[key]).textContent='Editing '+id+' — change fields, then Update.';
     const cBtnId={loans:'l_cancel_edit',deposits:'d_cancel_edit',expenses:'e_cancel_edit',member:'m_cancel_edit'}[key];
     const cBtn=$(cBtnId);if(cBtn)cBtn.style.display='inline-flex';
-  }catch(err){alert(err.message);}
+  }catch(err){uiAlert(err.message,'Could not complete this');}
 }
 function fillReg(key,f,id){
   if(key==='loans'){setV('l_Borrower',f.Borrower);setV('l_MemberID',f.MemberID||f.member_id);setV('l_LoanType',f.LoanType||f.loan_type);
@@ -961,9 +997,10 @@ function fillReg(key,f,id){
 function fillMember(m){setV('m_FullName',m.FullName);setV('m_DOB',m.DOB&&m.DOB.length>10?'':m.DOB);setV('m_Phone',m.Phone);
   setSelectValue('m_Branch',m.Branch);setV('m_Address',m.Address);setV('m_Aadhaar','');$('m_Aadhaar').placeholder='unchanged ('+(m.Aadhaar||'')+') — type to replace';
   setV('m_PAN',m.PAN);setV('m_BankName',m.BankName);setV('m_BankAccount',m.BankAccount);setV('m_IFSC',m.IFSC);
-  setV('m_ShareCapitalCollected',m.ShareCapitalCollected||0);
+  setV('m_ShareCapitalCollected',m.ShareCapitalCollected||0);_editMemberShare=Number(m.ShareCapitalCollected||0);
+  const _isSh=_editMemberShare>0?'Yes':(m.ShareCapitalMember||'No');
   if($('m_MemberType'))$('m_MemberType').value=m.MemberType||'Original Member';
-  if($('m_ShareCapitalMember')){$('m_ShareCapitalMember').value=m.ShareCapitalMember||'No';toggleShareCapital(m.ShareCapitalMember||'No');}
+  if($('m_ShareCapitalMember')){$('m_ShareCapitalMember').value=_isSh;toggleShareCapital(_isSh);}
   // Show current Member ID as read-only, and Change ID field for Admin/CEO (Issue 1)
   const curIdWrap=$('m_CurIdWrap');if(curIdWrap){curIdWrap.style.display='';$('m_CurId')&&($('m_CurId').value=m.MemberID||'');}
   if(['Admin','CEO'].includes(session.role)){if($('m_NewIdWrap'))$('m_NewIdWrap').style.display='';setV('m_NewId','');if($('m_NewId'))$('m_NewId').placeholder='leave blank to keep '+m.MemberID;}
@@ -1029,8 +1066,8 @@ async function loadLedger(){
       const _rm=window._lastLedgerRemarks.match(/\[RESTRUCTURED FROM (\S+) on ([^\]]+)\]/);
       if(_rm){
         _rBadge.style.display='flex';
-        _rBadge.innerHTML='<span style="font-size:12px;color:#7c3aed;font-weight:700">🔄 Restructured from <b>'+esc(_rm[1])+'</b> on '+esc(_rm[2])+'</span>'
-          +'<button class="ghost" style="font-size:11px;padding:3px 8px;color:#7c3aed;border-color:#ddd6fe;margin-left:8px" onclick="printRestructureLetterFromLedger()">🖨 Print restructuring letter</button>';
+        _rBadge.innerHTML='<span style="font-size:12px;color:#7c3aed;font-weight:700">Restructured from <b>'+esc(_rm[1])+'</b> on '+esc(_rm[2])+'</span>'
+          +'<button class="ghost" style="font-size:11px;padding:3px 8px;color:#7c3aed;border-color:#ddd6fe;margin-left:8px" onclick="printRestructureLetterFromLedger()">Print restructuring letter</button>';
       } else { _rBadge.style.display='none'; _rBadge.innerHTML=''; }
     }
     const _canEditRec=['Admin','CEO','BranchManager'].includes(session?.role||'');
@@ -1066,15 +1103,15 @@ async function loadLedger(){
     $('r_recCard').hidden=false;$('r_receipts').innerHTML=rh+'</tbody></table>';
     const _selEl=$('r_sort_sel');if(_selEl)_selEl.value=receiptSortOrder;
     $('r_schedCard').hidden=false;$('r_sched').innerHTML=schedTable(ledger.schedule);
-  }catch(err){alert(err.message);}
+  }catch(err){uiAlert(err.message,'Could not complete this');}
 }
 async function addReceipt(){
-  const id=val('r_LoanId').trim();if(!id){alert('Load a loan first.');return;}
+  const id=val('r_LoanId').trim();if(!id){uiAlert('Load a loan first.');return;}
   const mode=val('r_Mode');
   const _rAmt=Number(val('r_Amount')||0);
-  if(!_rAmt||_rAmt<=0){alert('Please enter an amount greater than zero.');return;}
-  if(mode==='UPI'&&!val('r_Utr').trim()){alert('Please enter the UTR number for UPI.');return;}
-  if(['NEFT','RTGS'].includes(mode)&&!val('r_Utr').trim()){alert('Please enter the reference for '+mode+'.');return;}
+  if(!_rAmt||_rAmt<=0){uiAlert('Please enter an amount greater than zero.');return;}
+  if(mode==='UPI'&&!val('r_Utr').trim()){uiAlert('Please enter the UTR number for UPI.');return;}
+  if(['NEFT','RTGS'].includes(mode)&&!val('r_Utr').trim()){uiAlert('Please enter the reference for '+mode+'.');return;}
   $('r_msg').textContent='Saving…';
   try{
     const res=await api('repayment_add',{repayment:{LoanID:id,Date:val('r_Date'),
@@ -1083,23 +1120,8 @@ async function addReceipt(){
     if(res.duplicate){
       $('r_msg').textContent='';
       const e=res.existingReceipt||{};
-      openModal('⚠️ Duplicate '+esc(res.mode)+' Reference',
-        '<div style="padding:4px 0">'+
-        '<p style="font-size:13px;color:#dc2626;font-weight:700;text-align:center;margin-bottom:12px">This reference number has already been recorded.</p>'+
-        '<div style="background:#fef2f2;border:2px solid #fecaca;border-radius:10px;padding:14px;text-align:center;margin-bottom:14px">'+
-          '<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">'+esc(res.mode)+' Reference / UTR Number</div>'+
-          '<div style="font-size:22px;font-weight:800;font-family:monospace;color:#dc2626;letter-spacing:.05em">'+esc(res.utrNumber)+'</div>'+
-        '</div>'+
-        '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:14px;background:#f9fafb;border-radius:8px;overflow:hidden">'+
-          '<tr style="background:#f3f4f6"><td style="padding:8px 12px;color:#6b7280;font-weight:600;width:45%">Existing Receipt No.</td><td style="padding:8px 12px;font-weight:700">'+esc(e.receiptNo||'—')+'</td></tr>'+
-          '<tr><td style="padding:8px 12px;color:#6b7280;font-weight:600">Loan ID</td><td style="padding:8px 12px">'+esc(e.loanId||'—')+'</td></tr>'+
-          '<tr style="background:#f3f4f6"><td style="padding:8px 12px;color:#6b7280;font-weight:600">Payment Date</td><td style="padding:8px 12px">'+esc(e.date||'—')+'</td></tr>'+
-          '<tr><td style="padding:8px 12px;color:#6b7280;font-weight:600">Amount</td><td style="padding:8px 12px;font-weight:700">'+rupee(e.amount||0)+'</td></tr>'+
-        '</table>'+
-        '<p style="font-size:11px;color:#6b7280;text-align:center;margin-bottom:14px">Please verify with the member. If this is a different transaction, please check the UTR number and try again.</p>'+
-        '<div style="text-align:center"><button class="primary" onclick="closeModal()">OK, Go Back</button></div>'+
-        '</div>'
-      );
+uiAlert('This reference number is already recorded. Check it with the member before trying again.','Duplicate '+res.mode+' reference',
+        [['Reference / UTR',res.utrNumber],['Existing receipt',e.receiptNo],['Loan ID',e.loanId],['Payment date',e.date],['Amount',rupee(e.amount||0)]]);
       return;
     }
     const receipt=res.receipt;
@@ -1111,7 +1133,7 @@ async function addReceipt(){
     loadLedger();
     loadRepaymentLoans();
     if($('r_pdf'))$('r_pdf').style.display=isPWA()?'inline-flex':'none';
-  }catch(err){$('r_msg').textContent='';alert(err.message);}
+  }catch(err){$('r_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 const receiptSummary=r=>{
   const pairs=[['Bank',esc(r.bankName)],['Receipt No.',esc(r.receiptNo)],['Date',esc(r.date)],
@@ -1129,7 +1151,7 @@ async function sharePastReceipt(receiptNo){
 }
 async function printPastReceipt(receiptNo){
   try{const{receipt}=await api('receipt_print',{loanId:curLoanId,receiptNo});printReceiptObj(receipt);}
-  catch(err){alert(err.message);}
+  catch(err){uiAlert(err.message,'Could not complete this');}
 }
 /* ── PRINT FUNCTIONS ─────────────────────────────────────────── */
 /* PWA-safe print via srcdoc + onload */
@@ -1153,8 +1175,9 @@ function printTable(title, tableHtml){
 }
 function getCurrentTableHtml(listId){
   const el=$(listId);if(!el)return'<p>No data.</p>';
-  const tbl=el.querySelector('table');
-  return tbl?tbl.outerHTML:'<p>No data to print.</p>';
+  const src=el.querySelector('table');if(!src)return'<p>No data to print.</p>';
+  const tbl=src.cloneNode(true);tbl.querySelectorAll('.no-print').forEach(x=>x.remove());
+  return tbl.outerHTML;
 }
 function printDoc(inner,pageCss,extraCss){
   const base=`body{font-family:Arial,sans-serif;color:#000}
@@ -1195,12 +1218,12 @@ function buildReceiptHtml(r){
 }
 const receiptCss=`@page{size:72mm auto;margin:2mm 3mm}*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Courier New',Courier,monospace;font-size:8.5pt;color:#000;width:66mm;background:#fff}.rc{width:100%;text-align:center}.rl{width:32px;height:32px;object-fit:contain;display:block;margin:2px auto 3px}.bn{font-size:11pt;font-weight:bold;letter-spacing:.5px;margin-bottom:1px}.st{font-size:8pt;margin-bottom:3px;font-style:italic}pre{font-family:'Courier New',Courier,monospace;font-size:8pt;white-space:pre;text-align:left;margin-top:4px;line-height:1.45}`;
 function printReceiptObj(r){
-  if(!r){alert('No receipt selected.');return;}
+  if(!r){uiAlert('No receipt selected.');return;}
   printDoc(buildReceiptHtml(r),receiptCss,'');
 }
 /* PDF receipt (PWA only) — Portrait credit-card size via blob URL (#8) */
 function pdfReceiptObj(r){
-  if(!r){alert('No receipt selected.');return;}
+  if(!r){uiAlert('No receipt selected.');return;}
   const rcss=["@page{size:76mm 127mm;margin:2mm 3mm}",
     "*{margin:0;padding:0;box-sizing:border-box}",
     "body{font-family:'Courier New',Courier,monospace;font-size:8pt;color:#000;width:72mm}",
@@ -1215,7 +1238,7 @@ function printHeader(subtitle){
     `<div><h2>${esc(BANK)}</h2><h3>${esc(subtitle)}</h3></div></div>`;
 }
 function printSchedule(){
-  if(!lastSchedule){alert('Load or preview a schedule first.');return;}
+  if(!lastSchedule){uiAlert('Load or preview a schedule first.');return;}
   const m=lastMeta||{};
   const info=`<table class="meta" style="width:100%">`+
     `<tr><td style="width:50%"><b>Borrower:</b> ${esc(m.borrower)}</td>`+
@@ -1261,14 +1284,14 @@ async function previewLoan(){
   try{const{result,meta}=await api('loan_preview',{loan:loanFromForm()});
     renderSchedule('PREVIEW (not yet saved)',result,meta);$('l_add').hidden=false;
     $('l_msg').textContent='Preview ready — review, then Confirm & Save.';
-  }catch(err){$('l_msg').textContent='';alert(err.message);}
+  }catch(err){$('l_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 async function addLoan(){
   // FOIR EnquiryCode required for new loans (not edits or previews)
   if(editing.type!=='loans'){
     const _eCode=val('l_EnquiryCode').trim();
     if(!_eCode){
-      alert('FOIR Enquiry Code is required before creating a Loan ID.\nPlease enter the Enquiry Code (e.g. ENQ-24-001).');
+      uiAlert('FOIR Enquiry Code is required before creating a Loan ID.\nPlease enter the Enquiry Code (e.g. ENQ-24-001).');
       if($('l_EnquiryCode'))$('l_EnquiryCode').focus();
       $('l_msg').textContent='';
       return;
@@ -1294,21 +1317,10 @@ async function addLoan(){
     await loadList('loans_list','l_list','loan','loans');showSchedule(id);
     // Auto-fill approval form with new Loan ID (#6)
     if($('ap_LoanId'))$('ap_LoanId').value=id;
-  }catch(err){$('l_msg').textContent='';alert(err.message);}
+  }catch(err){$('l_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 async function deleteLoan(id){
-  const safeId=esc(id);
-  openModal('Delete Loan',
-    `<div style="padding:8px 0">
-      <p style="font-size:14px;color:#374151;margin:0 0 8px">Delete loan <b>${safeId}</b>?</p>
-      <p style="font-size:12px;color:#dc2626;background:#fef2f2;padding:8px 12px;border-radius:6px;margin:0 0 16px">
-        This permanently deletes the loan and all repayment records. Cannot be undone.
-      </p>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
-        <button class="ghost" onclick="closeModal()">Cancel</button>
-        <button class="primary" style="background:#dc2626" onclick="confirmDeleteLoan('${safeId}')">Delete permanently</button>
-      </div></div>`
-  );
+  if(await uiConfirm({title:'Delete loan',message:`Delete loan ${id}?`,note:'The loan and all its repayment records are deleted permanently. This cannot be undone.',ok:'Delete loan',danger:true})) return confirmDeleteLoan(id);
 }
 async function confirmDeleteLoan(id){
   closeModal();
@@ -1317,7 +1329,7 @@ async function confirmDeleteLoan(id){
 }
 async function showSchedule(id){
   try{const{result,meta}=await api('loan_schedule',{loanId:id});renderSchedule(id,result,meta);}
-  catch(err){alert(err.message);}
+  catch(err){uiAlert(err.message,'Could not complete this');}
 }
 function renderSchedule(title,result,meta){
   const s=result.summary;lastSchedule=result.schedule;lastMeta=meta||{};
@@ -1343,7 +1355,7 @@ async function previewDeposit(){
       ['Tenure',result.tenureMonths+' mo'],['Maturity (compound)',rupee(result.maturityCompound)],
       ['Maturity (simple)',rupee(result.maturitySimple)]]);
     $('d_add').hidden=false;$('d_msg').textContent='Estimate shown — Confirm & Save to record it.';
-  }catch(err){$('d_msg').textContent='';alert(err.message);}
+  }catch(err){$('d_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 async function addDeposit(){
   $('d_msg').textContent='Saving…';
@@ -1352,7 +1364,7 @@ async function addDeposit(){
       $('d_msg').textContent='Updated '+editing.id;clearEdit();return loadList('deposits_list','d_list',null,'deposits');}
     const{id}=await api('deposits_add',{deposit:depositFromForm()});
     $('d_msg').textContent='Saved '+id;$('d_add').hidden=true;loadList('deposits_list','d_list',null,'deposits');
-  }catch(err){$('d_msg').textContent='';alert(err.message);}
+  }catch(err){$('d_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 async function fdWithdraw(){
   $('w_msg').textContent='Saving…';
@@ -1360,7 +1372,7 @@ async function fdWithdraw(){
     Type:val('w_Type'),Date:val('w_Date'),ReducedRate:val('w_ReducedRate')?Number(val('w_ReducedRate'))/100:'',
     PayoutAmount:val('w_Payout'),Note:val('w_Note')}});
     $('w_msg').textContent=withdrawalNo+' · payout '+rupee(payout);
-  }catch(err){$('w_msg').textContent='';alert(err.message);}
+  }catch(err){$('w_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 
 /* ── SAVINGS ─────────────────────────────────────────────────── */
@@ -1416,7 +1428,7 @@ async function savingsOpen(){
       Branch:val('s_Branch'),Rate:Number(val('s_Rate'))/100,MinBalance:val('s_MinBalance'),
       OpenDate:val('s_OpenDate'),Nominee:val('s_Nominee')}});
     $('s_msg').textContent='Opened '+savingsId;loadSavingsList();
-  }catch(err){$('s_msg').textContent='';alert(err.message);}
+  }catch(err){$('s_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 async function savingsTxn(){
   $('st_msg').textContent='Saving…';
@@ -1424,21 +1436,10 @@ async function savingsTxn(){
     Amount:val('st_Amount'),Date:val('st_Date'),Note:val('st_Note')}});
     $('st_msg').textContent=txnNo+' · balance '+rupee(balance);$('st_Amount').value='';
     if(val('pb_SavingsID')===val('st_SavingsID'))loadPassbook();
-  }catch(err){$('st_msg').textContent='';alert(err.message);}
+  }catch(err){$('st_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 async function closeSavingsAccount(savingsId){
-  const sid=esc(savingsId);
-  openModal('Close Savings Account',
-    `<div style="padding:8px 0">
-      <p style="font-size:14px;color:#374151;margin:0 0 8px">Close account <b>${sid}</b>?</p>
-      <p style="font-size:12px;color:#6b7280;background:#fef3c7;padding:8px 12px;border-radius:6px;margin:0 0 16px">
-        Remaining balance will be auto-withdrawn and posted to Society Bank.
-      </p>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
-        <button class="ghost" onclick="closeModal()">Cancel</button>
-        <button class="primary" style="background:#dc2626" onclick="confirmCloseSavings('${sid}')">Close Account</button>
-      </div></div>`
-  );
+  if(await uiConfirm({title:'Close savings account',message:`Close account ${savingsId}?`,note:'The remaining balance is withdrawn and posted to the Society Bank.',ok:'Close account',danger:true})) return confirmCloseSavings(savingsId);
 }
 async function confirmCloseSavings(savingsId){
   closeModal();
@@ -1459,10 +1460,10 @@ async function loadPassbook(){
     // Enrich account with branch from session if not returned
     const acct=Object.assign({Branch:session?.branch||''},passbook.account);
     $('pb_rows').dataset.passbook=JSON.stringify({account:acct,rows});
-  }catch(err){alert(err.message);}
+  }catch(err){uiAlert(err.message,'Could not complete this');}
 }
 function printPassbook(){
-  const raw=$('pb_rows').dataset.passbook;if(!raw){alert('Load a passbook first.');return;}
+  const raw=$('pb_rows').dataset.passbook;if(!raw){uiAlert('Load a passbook first.');return;}
   const{account,rows}=JSON.parse(raw);
   // Format DOB nicely
   const fmtDob=d=>{if(!d)return'—';try{const dt=new Date(d);const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];return`${String(dt.getDate()).padStart(2,'0')}-${M[dt.getMonth()]}-${dt.getFullYear()}`;}catch(e){return d;}};
@@ -1508,7 +1509,7 @@ async function doTransfer(){
   $('tf_msg').textContent='Transferring…';
   try{const{txnNo,fromBalance,toBalance}=await api('transfer',{fromId:val('tf_From'),toId:val('tf_To'),amount:val('tf_Amount'),date:val('tf_Date'),note:val('tf_Note')});
     $('tf_msg').textContent=`${txnNo} · from ${rupee(fromBalance)} · to ${rupee(toBalance)}`;$('tf_Amount').value='';
-  }catch(err){$('tf_msg').textContent='';alert(err.message);}
+  }catch(err){$('tf_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 
 
@@ -1619,7 +1620,7 @@ let editingShareTxno = null;
 
 function editShareTxn(txnNo) {
   const raw = shareRows.find(r => r.txn_no === txnNo);
-  if (!raw) { alert('Transaction data not found. Refresh and try again.'); return; }
+  if (!raw) { uiAlert('Transaction data not found. Refresh and try again.'); return; }
   editingShareTxno = txnNo;
   // Fill form fields
   setV('sh_MemberID',    raw.member_id);
@@ -1651,23 +1652,15 @@ function cancelShareEdit() {
 }
 
 async function deleteShareTxn(txnNo, memberName) {
-  openModal('Delete Share Transaction',
-    `<div style="padding:8px 0">` +
-    `<p style="font-size:14px;color:#374151;margin:0 0 8px">Delete transaction <b>${esc(txnNo)}</b>?</p>` +
-    `<p style="font-size:12px;color:#dc2626;background:#fef2f2;padding:8px 12px;border-radius:6px;margin:0 0 16px">` +
-    `This will reverse the share capital for <b>${esc(memberName)}</b> and remove the Society Bank entry.</p>` +
-    `<div style="display:flex;gap:8px;justify-content:flex-end">` +
-    `<button class="ghost" onclick="closeModal()">Cancel</button>` +
-    `<button class="primary" style="background:#dc2626" onclick="confirmDeleteShare('${esc(txnNo)}')">Yes, delete</button>` +
-    `</div></div>`
-  );
+  if(await uiConfirm({title:'Delete share transaction',message:`Delete ${txnNo} for ${memberName}?`,note:'The amount is taken off the member\'s share capital and the Society Bank entry is removed.',ok:'Delete',danger:true})) return confirmDeleteShare(txnNo);
 }
 
 async function confirmDeleteShare(txnNo) {
   closeModal();
   try {
     const res = await api('share_delete', { txnNo });
-    showToast('Transaction ' + txnNo + ' deleted. Share capital updated.', 'ok');
+    if(res.bankUpdated===false)uiAlert('The share transaction is deleted, but its Society Bank entry could not be found. Check the Society Bank and remove it there.','Check the Society Bank');
+    else showToast('Transaction ' + txnNo + ' deleted. Share capital updated.', 'ok');
     await loadShareSummary();
     await loadSharesList();
   } catch(err) { showToast('Error: ' + err.message, 'err'); }
@@ -1675,9 +1668,9 @@ async function confirmDeleteShare(txnNo) {
 
 async function addShare() {
   const btn = $('sh_add');
-  if (!val('sh_MemberID').trim()) { alert('Please enter a Member ID.'); return; }
-  if (!val('sh_Shares') || Number(val('sh_Shares')) < 1) { alert('Enter number of shares.'); return; }
-  if (!val('sh_AmtPerShare') || Number(val('sh_AmtPerShare')) <= 0) { alert('Enter amount per share.'); return; }
+  if (!val('sh_MemberID').trim()) { uiAlert('Please enter a Member ID.'); return; }
+  if (!val('sh_Shares') || Number(val('sh_Shares')) < 1) { uiAlert('Enter number of shares.'); return; }
+  if (!val('sh_AmtPerShare') || Number(val('sh_AmtPerShare')) <= 0) { uiAlert('Enter amount per share.'); return; }
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   $('sh_msg').textContent = 'Saving…';
   try {
@@ -1694,7 +1687,8 @@ async function addShare() {
       editingShareTxno = null;
       if ($('sh_cancel_edit')) $('sh_cancel_edit').style.display = 'none';
       $('sh_msg').textContent = '';
-      showToast('Transaction updated. All values recalculated.', 'ok');
+      if(res.bankUpdated===false)uiAlert('The share transaction is updated, but its Society Bank entry could not be found. Check the Society Bank and correct it there.','Check the Society Bank');
+      else showToast('Transaction updated. All values recalculated.', 'ok');
       if ($('sh_receipt')) $('sh_receipt').hidden = true;
       // Clear and reload
       ['sh_MemberID','sh_MemberName','sh_Shares','sh_AmtPerShare','sh_Total','sh_Date','sh_Note']
@@ -1736,7 +1730,7 @@ async function addShare() {
     await loadSharesList();
   } catch(err) {
     $('sh_msg').textContent = '';
-    alert('Error: ' + err.message);
+    uiAlert(err.message,'Could not complete this');
     if (err.message.includes('share_txns')) showShareSetup();
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = 'Issue Shares'; }
@@ -1745,7 +1739,7 @@ async function addShare() {
 
 function printShareReceipt() {
   const r = lastShareReceipt;
-  if (!r) { alert('No receipt to print.'); return; }
+  if (!r) { uiAlert('No receipt to print.'); return; }
   const body =
     `<div class="sh-hd"><img src="${LOGO_URL}" class="sh-logo" onerror=\"this.style.display=\'none\'\"/>` +
     `<div><div class="sh-bname">${esc(BANK)}</div><div class="sh-title">Share Capital Receipt</div></div></div>` +
@@ -1855,7 +1849,7 @@ async function loadActivityLog(forceRefresh) {
         `<td style="color:${c};font-weight:600">${esc(action)}</td>` +
         `<td>${esc(rTgt)}</td>` +
         `<td style="color:#6b7280;font-size:12px">${esc(r.Detail||r.detail||'')}</td>` +
-        `<td><button class="ghost" style="font-size:10px;padding:1px 5px;color:#dc2626" onclick="deleteActivityEntry('${esc(rSrc)}','${esc(rId)}','${esc(rTgt)}','${esc(action)}')" title="Delete this entry">✕</button></td></tr>`;
+        `<td><button class="ghost" style="font-size:10px;padding:1px 5px;color:#dc2626" onclick="deleteActivityEntry('${esc(rSrc)}','${esc(rId)}','${esc(rTgt)}','${esc(action)}')" title="Delete this entry">Delete</button></td></tr>`;
     });
     el.innerHTML = h + `</tbody></table><div style="font-size:11px;color:#6b7280;padding:6px 4px">${rows.length} entries shown</div>`;
   } catch(err) {
@@ -1867,7 +1861,7 @@ async function loadActivityLog(forceRefresh) {
 
 /* ── EXPENSES FILTER ────────────────────────────────────── */
 async function deleteActivityEntry(source, id, target, action){
-  if(!confirm('Delete this activity entry?\n\nAction: '+action+'\nTarget: '+target+'\n\nThis cannot be undone.')) return;
+  if(!await uiConfirm({title:'Delete activity entry',message:'Delete this entry from the log?',facts:[['Action',action],['Target',target]],note:'This cannot be undone.',ok:'Delete',danger:true})) return;
   try{
     await api('activity_delete_entry',{source, id, target, action});
     showToast('Entry deleted','ok');
@@ -1878,20 +1872,11 @@ async function deleteActivityEntry(source, id, target, action){
 }
 
 async function deleteActivityRange(){
-  const from=val('act_del_from');
-  const to=val('act_del_to');
+  const from=val('act_del_from'), to=val('act_del_to');
   if(!from||!to){showToast('Please select both From and To dates','err');return;}
   if(from>to){showToast('From date must be before To date','err');return;}
-  openModal('Confirm Delete Range',
-    '<div style="padding:8px 0">'+
-    '<div style="text-align:center;font-size:36px;margin-bottom:12px">⚠️</div>'+
-    '<p style="font-size:14px;color:#374151;margin-bottom:8px;text-align:center">Delete <b>ALL data</b> from <b>'+esc(from)+'</b> to <b>'+esc(to)+'</b>?</p>'+
-    '<p style="font-size:12px;color:#dc2626;text-align:center;margin-bottom:20px">This includes loans, repayments, members, expenses, savings transactions and activity logs created in this period. <b>Cannot be undone.</b></p>'+
-    '<div style="display:flex;gap:10px;justify-content:flex-end">'+
-    '<button class="ghost" onclick="closeModal()">Cancel</button>'+
-    '<button class="primary" style="background:#dc2626" id="del_range_btn" data-from="'+esc(from)+'" data-to="'+esc(to)+'" onclick="confirmDeleteRange(this.dataset.from,this.dataset.to)">Yes, Delete Everything</button>'+
-    '</div></div>'
-  );
+  if(await uiConfirm({title:'Delete all data in this period',message:`Delete everything from ${from} to ${to}?`,
+    note:'This includes loans, repayments, members, expenses, savings transactions and activity logs created in this period.',ok:'Delete everything',danger:true})) return confirmDeleteRange(from,to);
 }
 async function confirmDeleteRange(from, to){
   closeModal();
@@ -1901,26 +1886,15 @@ async function confirmDeleteRange(from, to){
     loadActivityLog(true);
     // Show restore option with batch ID
     const batchId=res.batchId||'';
-    openModal('Range Deleted ✓',
-      '<div style="text-align:center;padding:8px 0">'+
-      '<div style="font-size:36px;margin-bottom:10px">🗑️</div>'+
-      '<p style="font-size:13px;color:#374151;margin-bottom:14px">'+esc(res.message||'Deleted')+'</p>'+
-      (batchId?
-        '<div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:8px;padding:12px;margin-bottom:14px">'+
-        '<div style="font-size:11px;font-weight:700;color:#92400e;margin-bottom:4px">RESTORE KEY — Save this!</div>'+
-        '<div style="font-size:13px;font-family:monospace;color:#0f172a;word-break:break-all" id="batch_id_display">'+esc(batchId)+'</div>'+
-        '<button class="ghost" style="font-size:11px;margin-top:6px" onclick="copyBatchId(this)" data-bid="'+esc(batchId)+'">📋 Copy</button>'+
-        '</div>'+
-        '<button class="primary" style="background:#d97706;margin-right:8px" data-bid="'+esc(batchId)+'" onclick="restoreBatchFromBtn(this)">↩ Restore This Delete</button>':'')+
-      '<button class="ghost" style="margin-top:10px" onclick="closeModal()">Close</button>'+
-      '</div>'
-    );
+    if(!batchId){uiAlert(res.message||'Deleted.','Period deleted');return;}
+    const keep=await _uiDialog({title:'Period deleted',message:res.message||'Deleted.',value:batchId,note:'Save this restore key. You need it to bring the data back later.',ok:'Done',cancel:'Restore now'});
+    if(keep===false)restoreRange(batchId);
   }catch(err){showToast('Error: '+err.message,'err');}
 }
 function restoreBatchFromBtn(btn){restoreRange(btn.dataset.bid);}
 async function restoreRange(batchId){
   if(!batchId){showToast('No batch ID','err');return;}
-  if(!confirm('Restore all data from this batch? This will re-insert all deleted records.')) return;
+  if(!await uiConfirm({title:'Restore data',message:'Bring back all records from this delete?',ok:'Restore'})) return;
   try{
     closeModal();
     const res=await api('activity_restore_range',{batchId});
@@ -1960,7 +1934,7 @@ function renderExpensesTable(rows){
       +`<td class="num">${rupee(r.Amount||r.amount||0)}</td>`
       +`<td style="max-width:110px;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:12px">${esc(r.Remarks||r.remarks||'')}</td>`
       +`<td style="white-space:nowrap">`
-        +`<button class="ghost" style="font-size:11px;padding:2px 7px;margin-right:3px" onclick="_expPrintOne(${i})">🖨</button>`
+        +`<button class="ghost" style="font-size:11px;padding:2px 7px;margin-right:3px" onclick="_expPrintOne(${i})">Print</button>`
         +`<button class="ghost" style="font-size:11px;padding:2px 7px;margin-right:3px" onclick="openEditExpense(_expRows[${i}])">Edit</button>`
         +`<button class="ghost" style="font-size:11px;padding:2px 7px;color:var(--danger);border-color:#fca5a5" onclick="confirmDeleteExpense('${id}')">Delete</button>`
       +`</td>`
@@ -2032,20 +2006,29 @@ async function loadShareSummary(){
     const{rows,total,setupRequired}=await api('share_summary');
     if(setupRequired){showShareSetup();return;}
     shareSummaryRows=rows||[];
-    renderShareSummary(shareSummaryRows,total);
+    filterShareSummary();
   }catch(err){el.innerHTML=`<p class="err">${err.message}</p>`;if(err.message.includes('share_txns'))showShareSetup();}
 }
 function renderShareSummary(rows,total){
   const el=$('sh_summary_list');if(!el)return;
-  if(!rows.length){el.innerHTML='<p class="msg">No share capital recorded yet.</p>';return;}
-  el.innerHTML=dashTable(rows)+
-    `<div style="text-align:right;font-weight:700;font-size:14px;padding:10px 6px;border-top:2px solid var(--border)">Total Share Capital: ${rupee(total||rows.reduce((a,r)=>a+Number(r['Share Capital Collected']||0),0))}</div>`;
+  if(!rows.length){el.innerHTML='<p class="msg">No matching members.</p>';return;}
+  const K='Share Capital Collected', can=['Admin','CEO','BranchManager','Operator'].includes(session?.role||''), have=rows.filter(r=>Number(r[K])>0).length;
+  el.innerHTML='<table><thead><tr><th>Member ID</th><th>Member Name</th><th>Branch</th><th class="num">Share Capital</th>'+(can?'<th class="no-print"></th>':'')+'</tr></thead><tbody>'+
+    rows.map(r=>{const amt=Number(r[K]||0),was=Number(r._received||0);
+      return `<tr><td>${esc(r['Member ID'])}</td><td>${esc(r['Member Name'])}</td><td>${esc(r.Branch||'')}</td><td class="num">${amt>0?rupee(amt):'<span class="sh-none">Not recorded</span>'+(was>0?`<br><small>${rupee(was)} was entered earlier, now at zero</small>`:'')}</td>`+
+        (can?`<td class="no-print">${amt>0?'':`<button class="ghost" data-shid="${esc(r['Member ID'])}" data-shname="${esc(r['Member Name'])}" onclick="startShareFor(this.dataset.shid,this.dataset.shname)">Add shares</button>`}</td>`:'')+'</tr>';}).join('')+
+    `<tr style="font-weight:700"><td colspan="3">Total: ${have} of ${rows.length} member${rows.length===1?'':'s'} with share capital</td><td class="num">${rupee(total)}</td>${can?'<td class="no-print"></td>':''}</tr></tbody></table>`;
 }
-function filterShareSummary(q){
-  q=(q||'').toLowerCase();
-  const filtered=q?shareSummaryRows.filter(r=>Object.values(r).some(v=>String(v||'').toLowerCase().includes(q))):shareSummaryRows;
-  const total=filtered.reduce((a,r)=>a+Number(r['Share Capital Collected']||0),0);
-  renderShareSummary(filtered,total);
+function startShareFor(id,name){
+  if(editingShareTxno)cancelShareEdit();
+  setV('sh_MemberID',id);setV('sh_MemberName',name);if(!val('sh_Shares'))setV('sh_Shares',1);recalcShareTotal();
+  $('sh_msg').textContent='Adding shares for '+id+'. Enter the number of shares, the amount per share and the date it was received.';
+  $('sh_MemberID').closest('.card').scrollIntoView({behavior:'smooth',block:'start'});$('sh_AmtPerShare').focus({preventScroll:true});
+}
+function filterShareSummary(){
+  const q=(val('sh_search')||'').toLowerCase(), show=val('sh_show')||'all', amt=r=>Number(r['Share Capital Collected']||0);
+  const list=shareSummaryRows.filter(r=>(show==='all'||(show==='yes')===(amt(r)>0))&&(!q||[r['Member ID'],r['Member Name'],r.Branch].some(v=>String(v||'').toLowerCase().includes(q))));
+  renderShareSummary(list,list.reduce((a,r)=>a+amt(r),0));
 }
 
 /* ── KEYBOARD SHORTCUTS ─────────────────────────────────────── */
@@ -2204,29 +2187,11 @@ function printClosedLoan(){
 }
 
 /* ══ REPAYMENT RECEIPT EDIT ══════════════════════════════════ */
-function confirmDeleteReceipt(btn){
+async function confirmDeleteReceipt(btn){
   const receiptNo=btn.dataset.rdel;
-  const amount=Number(btn.dataset.ramt||0);
-  const mode=btn.dataset.rmode||'';
-  const date=btn.dataset.rdate||'';
-  openModal('Delete Receipt — '+esc(receiptNo),
-    '<div style="padding:4px 0">'+
-    '<div style="text-align:center;font-size:40px;margin-bottom:10px">🗑️</div>'+
-    '<p style="font-size:14px;color:#374151;text-align:center;margin-bottom:14px">Are you sure you want to delete this receipt?</p>'+
-    '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:14px;margin-bottom:14px">'+
-      '<table style="width:100%;border-collapse:collapse;font-size:12px">'+
-        '<tr><td style="color:#6b7280;padding:4px 0;width:45%">Receipt No.</td><td style="font-weight:700">'+esc(receiptNo)+'</td></tr>'+
-        '<tr><td style="color:#6b7280;padding:4px 0">Date</td><td>'+esc(date)+'</td></tr>'+
-        '<tr><td style="color:#6b7280;padding:4px 0">Amount</td><td style="font-weight:700">'+rupee(amount)+'</td></tr>'+
-        '<tr><td style="color:#6b7280;padding:4px 0">Mode</td><td>'+esc(mode)+'</td></tr>'+
-      '</table>'+
-    '</div>'+
-    '<p style="font-size:11px;color:#dc2626;text-align:center;margin-bottom:16px"><b>Warning:</b> This will also remove the matching society transaction. If the loan was closed, it will be reopened. The next receipt sequence will automatically adjust.</p>'+
-    '<div style="display:flex;gap:10px;justify-content:flex-end">'+
-      '<button class="ghost" onclick="closeModal()">Cancel</button>'+
-      '<button class="primary" style="background:#dc2626" data-rcno="'+esc(receiptNo)+'" onclick="doDeleteReceipt(this.dataset.rcno)">Yes, Delete Receipt</button>'+
-    '</div></div>'
-  );
+  if(await uiConfirm({title:'Delete receipt',message:'Delete this receipt?',
+    facts:[['Receipt No.',receiptNo],['Date',btn.dataset.rdate],['Amount',rupee(Number(btn.dataset.ramt||0))],['Mode',btn.dataset.rmode]],
+    note:'The matching Society Bank entry is removed too. If the loan was closed, it is reopened.',ok:'Delete receipt',danger:true})) return doDeleteReceipt(receiptNo);
 }
 async function doDeleteReceipt(receiptNo){
   closeModal();
@@ -2265,9 +2230,9 @@ async function saveReceiptEdit(){
   const _mode=$('re_mode')?.value||'Cash';
   const _note=$('re_note')?.value||'';
   const _penalty=Number($('re_penalty')?.value||0);
+  const _ref=$('re_ref')?.value||'';
   closeModal();
   try{
-    const _ref=document.getElementById('re_ref')?.value||'';
     const res=await api('repayment_edit',{
       receiptNo:editingReceipt,
       amount:_amount,date:_date,mode:_mode,note:_note,penalty:_penalty,ref:_ref
@@ -2281,7 +2246,7 @@ async function saveReceiptEdit(){
 
 /* ── LOAN STATUS CONTROL ────────────────────────────────────── */
 async function closeLoanManual(loanId){
-  if(!confirm('Mark loan '+loanId+' as Closed? Make sure all payments are recorded.')) return;
+  if(!await uiConfirm({title:'Close loan',message:`Mark loan ${loanId} as closed?`,note:'Make sure all payments are recorded first.',ok:'Close loan'})) return;
   try{
     await api('loan_set_status',{loanId,status:'Closed'});
     showToast('Loan '+loanId+' marked as Closed','ok');
@@ -2343,7 +2308,7 @@ function _rsCardHtml(st,today){
   const cur=st.current||{};
   const opt=f=>'<option value="'+f+'"'+(cur.frequency===f?' selected':'')+'>'+f+'</option>';
   return ''+
-  '<h2>🔄 Restructure loan '+esc(st.loanId)+'</h2>'+
+  '<h2>Restructure loan '+esc(st.loanId)+'</h2>'+
   '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:13px;line-height:1.7">'+
     '<b>Current terms:</b> '+esc(st.borrower||'')+' · '+esc(cur.method||'')+' rate '+cur.ratePct+'% · '+esc(cur.frequency)+' · '+cur.tenureMonths+' months · EMI '+_rsM(cur.emi)+'<br>'+
     '<b>Paid so far:</b> '+_rsM(cur.totalPaid)+' &nbsp;|&nbsp; <b>Principal still outstanding:</b> <span style="color:#1d4ed8;font-weight:700">'+_rsM(st.outstandingPrincipal)+'</span> &nbsp;|&nbsp; <b>Months left:</b> about '+st.suggestedTenure+
@@ -2359,7 +2324,7 @@ function _rsCardHtml(st,today){
   '</div>'+
   '<div id="rs_arrear_box" style="display:none;margin:10px 0;padding:10px 14px;border:1px solid #fcd34d;background:#fffbeb;border-radius:8px;font-size:13px"></div>'+
   '<div class="actions">'+
-    '<button class="primary" style="background:#1d4ed8" onclick="previewRestructure()">👁 Preview new schedule</button>'+
+    '<button class="primary" style="background:#1d4ed8" onclick="previewRestructure()">Preview new schedule</button>'+
     '<button type="button" class="ghost" onclick="_rsCancel()">Cancel</button>'+
     '<span id="rs_msg" class="msg"></span>'+
   '</div>'+
@@ -2459,7 +2424,7 @@ function _rsShowPreview(p,o){
       '<div style="padding:14px 18px;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center">'+
         '<div><div style="font-size:16px;font-weight:800">Preview — restructure '+esc(p.loanId)+' · '+esc(p.borrower||'')+'</div>'+
         '<div style="font-size:11px;color:#b45309;font-weight:700;letter-spacing:.03em">PREVIEW ONLY — NOTHING HAS BEEN SAVED YET</div></div>'+
-        '<button class="ghost" onclick="_rsCloseOverlay()">✕</button></div>'+
+        '<button class="ghost" onclick="_rsCloseOverlay()">Close</button></div>'+
       '<div style="padding:14px 18px;overflow:auto;flex:1">'+
         '<div style="font-size:12.5px;color:#334155;margin-bottom:10px">On <b>Confirm</b>, a <b>new loan ID</b> is created for '+_rsM(p.newPrincipal)+' starting '+_rsD(p.asOf)+
       (p.firstEMIDate?', first EMI on <b>'+_rsD(p.firstEMIDate)+'</b>':'')+
@@ -2482,7 +2447,7 @@ function _rsShowPreview(p,o){
       '<div style="padding:12px 18px;border-top:1px solid #e5e7eb;display:flex;gap:10px;justify-content:flex-end;align-items:center">'+
         '<span id="rs_ov_msg" style="margin-right:auto;font-size:12px;color:#dc2626"></span>'+
         '<button class="ghost" onclick="_rsCloseOverlay()">← Back to edit</button>'+
-        '<button class="primary" id="rs_confirm_btn" style="background:#16a34a" onclick="doRestructure()">✓ Confirm restructure</button>'+
+        '<button class="primary" id="rs_confirm_btn" style="background:#16a34a" onclick="doRestructure()">Confirm restructure</button>'+
       '</div>'+
     '</div>');
 }
@@ -2500,7 +2465,7 @@ async function doRestructure(){
     openLedger(r.newLoanId);
     setTimeout(()=>printRestructureLetter(r),600);
   }catch(err){
-    if(btn){btn.disabled=false;btn.textContent='✓ Confirm restructure';}
+    if(btn){btn.disabled=false;btn.textContent='Confirm restructure';}
     if(msg)msg.textContent=err.message;else showToast(err.message,'err');
   }
 }
@@ -2561,17 +2526,17 @@ function _rsMountLoanActions(){
   const wrap=document.createElement('span');
   wrap.id='r_actions_wrap';wrap.style.cssText='position:relative;display:inline-block';
   wrap.innerHTML=
-    '<button type="button" class="ghost" id="r_actions_btn" style="font-weight:600;color:#1d4ed8" onclick="_rsToggleActions(event)">⚙ Loan actions ▾</button>'+
+    '<button type="button" class="ghost" id="r_actions_btn" style="font-weight:600;color:#1d4ed8" onclick="_rsToggleActions(event)">Loan actions ▾</button>'+
     '<div id="r_actions_menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;min-width:210px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);z-index:50;overflow:hidden">'+
-      '<button type="button" class="ghost" style="display:block;width:100%;text-align:left;border:0;border-radius:0;padding:10px 14px;color:#d97706;font-weight:600" onclick="_rsPickAction(&quot;prepay&quot;)">💰 Prepayment / Preclosure</button>'+
-      '<button type="button" class="ghost" style="display:block;width:100%;text-align:left;border:0;border-top:1px solid #f1f5f9;border-radius:0;padding:10px 14px;color:#1d4ed8;font-weight:600" onclick="_rsPickAction(&quot;restructure&quot;)">🔄 Restructure loan</button>'+
+      '<button type="button" class="ghost" style="display:block;width:100%;text-align:left;border:0;border-radius:0;padding:10px 14px;color:#d97706;font-weight:600" onclick="_rsPickAction(&quot;prepay&quot;)">Prepayment / Preclosure</button>'+
+      '<button type="button" class="ghost" style="display:block;width:100%;text-align:left;border:0;border-top:1px solid #f1f5f9;border-radius:0;padding:10px 14px;color:#1d4ed8;font-weight:600" onclick="_rsPickAction(&quot;restructure&quot;)">Restructure loan</button>'+
     '</div>';
   parent.insertBefore(wrap,anchor||null);
 }
 function _rcMountMenu(){
   const m=document.getElementById('r_actions_menu');if(!m)return;
   const css='width:100%;text-align:left;border:0;border-top:1px solid #f1f5f9;border-radius:0;padding:10px 14px;color:#7c3aed;font-weight:600';
-  if(!$('r_rate_change'))m.insertAdjacentHTML('beforeend',`<button type="button" id="r_rate_change" class="ghost" hidden style="${css}" onclick="_rsPickAction('rate')">📈 Change interest rate</button><button type="button" id="r_rate_letter" class="ghost" hidden style="${css}" onclick="_rsPickAction('rateletter')">🖨 Print rate change letter</button>`);
+  if(!$('r_rate_change'))m.insertAdjacentHTML('beforeend',`<button type="button" id="r_rate_change" class="ghost" hidden style="${css}" onclick="_rsPickAction('rate')">Change interest rate</button><button type="button" id="r_rate_letter" class="ghost" hidden style="${css}" onclick="_rsPickAction('rateletter')">Print rate change letter</button>`);
   const l=window._lastLedger||{};
   $('r_rate_change').hidden=!RATE_ROLES.includes(session?.role)||l.loanStatus==='Closed';
   $('r_rate_letter').hidden=!(l.rateChanges||[]).length;
@@ -2663,34 +2628,17 @@ async function confirmPrepayment(){
   if(!date){showToast('Enter payment date','err');return;}
   const total=principal+interest+charges;
   // Confirm with user
-  _ppParams={loanId,principal,interest,charges,date,mode,ref};
-  openModal('Confirm Prepayment / Preclosure',
-    '<div style="padding:4px 0">'+
-    '<div style="text-align:center;font-size:36px;margin-bottom:10px">💰</div>'+
-    '<p style="font-size:13px;color:#374151;text-align:center;margin-bottom:14px">Confirm prepayment for <b>'+esc(loanId)+'</b></p>'+
-    '<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:14px">'+
-      '<tr style="background:#f3f4f6"><td style="padding:8px">Outstanding Principal</td><td style="padding:8px;font-weight:700;text-align:right">'+rupee(principal)+'</td></tr>'+
-      '<tr><td style="padding:8px">Prepayment Interest ('+interestRate+'%)</td><td style="padding:8px;text-align:right">'+rupee(interest)+'</td></tr>'+
-      '<tr><td style="padding:8px">Other Charges</td><td style="padding:8px;text-align:right">'+rupee(charges)+'</td></tr>'+
-      '<tr style="background:#fef3c7"><td style="padding:8px;font-weight:700">Total Amount</td><td style="padding:8px;font-weight:800;text-align:right;font-size:16px">'+rupee(total)+'</td></tr>'+
-    '</table>'+
-    '<p style="font-size:11px;color:#6b7280;text-align:center;margin-bottom:16px">Mode: '+esc(mode)+(ref?' · Ref: '+esc(ref):'')+'<br>Date: '+esc(date)+'</p>'+
-    '<p style="font-size:12px;color:#16a34a;font-weight:600;text-align:center;margin-bottom:14px">✓ Loan will be closed and moved to Loan History</p>'+
-    '<div style="display:flex;gap:8px;justify-content:flex-end">'+
-      '<button class="ghost" onclick="closeModal()">Cancel</button>'+
-      '<button class="primary" style="background:#d97706" onclick="closeModal();doPrepayment(_ppParams.loanId,_ppParams.principal,_ppParams.interest,_ppParams.charges,_ppParams.date,_ppParams.mode,_ppParams.ref)">Confirm & Close Loan</button>'+
-      '<!-- pp params stored below -->'+
-    '</div></div>'
-  );
+  if(await uiConfirm({title:'Confirm prepayment',message:`Close loan ${loanId} with this payment?`,
+    facts:[['Outstanding principal',rupee(principal)],[`Prepayment interest (${interestRate}%)`,rupee(interest)],['Other charges',rupee(charges)],['Total amount',rupee(total)],['Date',date],['Mode',mode+(ref?' · '+ref:'')]],
+    note:'The loan is closed and moved to Loan History.',ok:'Confirm and close loan'})) return doPrepayment(loanId,principal,interest,charges,date,mode,ref);
 }
-let _ppParams={};
 async function doPrepayment(loanId,principal,interest,charges,date,mode,ref){
   closeModal();
   document.getElementById('pp_msg').textContent='Processing…';
   try{
     const res=await api('loan_prepayment',{loanId,principal,interest,charges,date,mode,ref});
     document.getElementById('r_prepCard').hidden=true;
-    showToast('Loan '+loanId+' prepaid and closed ✓','ok');
+    showToast('Loan '+loanId+' prepaid and closed ','ok');
     document.getElementById('pp_msg').textContent='';
     // Generate closure letter
     if(res.receiptNo) showReceiptToast({receiptNo:res.receiptNo,amount:principal+interest+charges,mode:mode});
@@ -2788,7 +2736,7 @@ function doClosureLetter(){
 }
 
 async function reactivateLoan(loanId){
-  if(!confirm('Reactivate loan '+loanId+'? It will appear as Active again.')) return;
+  if(!await uiConfirm({title:'Reactivate loan',message:`Make loan ${loanId} active again?`,ok:'Reactivate'})) return;
   try{
     await api('loan_set_status',{loanId,status:'Active'});
     showToast('Loan '+loanId+' reactivated','ok');
@@ -2837,30 +2785,16 @@ function renderSavingsList(rows){
   el.innerHTML=h+'</tbody></table>';
 }
 async function auditShareCapital(){
-  showToast('Running audit…','ok');
   try{
-    const r=await api('share_audit');
-    const lines=[
-      'SHARE CAPITAL AUDIT',
-      '═══════════════════════',
-      'Members Table:',
-      '  Members with share capital: '+r.memberCount,
-      '  Total from members table:   ₹'+r.memberTotal.toLocaleString('en-IN'),
-      '',
-      'Society Bank (share-related entries):',
-      '  Total Received entries: '+r.socReceivedCount+' (₹'+r.socReceivedTotal.toLocaleString('en-IN')+')',
-      '  Total Sent entries:     '+r.socSentCount+' (₹'+r.socSentTotal.toLocaleString('en-IN')+')',
-      '  Net in Society Bank:    ₹'+r.socNet.toLocaleString('en-IN'),
-      '',
-      'Difference (Members − Society Net): ₹'+(r.memberTotal-r.socNet).toLocaleString('en-IN'),
-    ];
-    if(r.wrongDir&&r.wrongDir.length>0) lines.push('','WRONG DIRECTION (Sent instead of Received):',
-      ...r.wrongDir.map((t)=>'  '+t.txn+': ₹'+t.amount+' — '+t.note));
-    alert(lines.join(String.fromCharCode(10)));
+    const r=await api('share_audit'), diff=r.memberTotal-r.socNet, wrong=r.wrongDir||[];
+    openModal('Share capital audit',`<dl class="ui-facts">`+[['Members with share capital',r.memberCount],['Total on member records',rupee(r.memberTotal)],
+      [`Received in Society Bank (${r.socReceivedCount})`,rupee(r.socReceivedTotal)],[`Sent from Society Bank (${r.socSentCount})`,rupee(r.socSentTotal)],['Net in Society Bank',rupee(r.socNet)],['Difference',rupee(diff)]]
+      .map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')+'</dl>'+
+      (wrong.length?'<h3>Entries marked Sent</h3><p class="ui-note">Check whether each is a genuine refund.</p><div style="max-height:220px;overflow:auto"><table class="au"><thead><tr><th>Txn No</th><th>Note</th><th class="n">Amount</th></tr></thead><tbody>'+wrong.map(t=>`<tr><td>${esc(t.txn)}</td><td>${esc(t.note)}</td><td class="n">${rupee(t.amount)}</td></tr>`).join('')+'</tbody></table></div>':''));
   }catch(err){showToast('Error: '+err.message,'err');}
 }
 async function reconcileShareCapital(){
-  if(!confirm('Recalculate share capital totals from transaction history? This updates members whose totals look wrong.')) return;
+  if(!await uiConfirm({title:'Reconcile share capital',message:'Compare each member\'s total with the share transactions and raise any total that is too low?',note:'Totals are never reduced.',ok:'Reconcile'})) return;
   try{
     const r=await api('share_reconcile');
     showToast('Reconciled — '+r.updated+' member(s) updated','ok');
@@ -2868,7 +2802,7 @@ async function reconcileShareCapital(){
   }catch(err){showToast('Error: '+err.message,'err');}
 }
 async function fixShareDirection(){
-  if(!confirm('Fix share capital entries marked as Sent → Received?')) return;
+  if(!await uiConfirm({title:'Fix directions',message:'Change every share capital entry marked Sent to Received?',note:'Genuine refunds of share capital are changed too. Check the list first.',ok:'Change entries',danger:true})) return;
   try{const r=await api('fix_share_direction');showToast('Fixed '+r.fixed+' entries','ok');loadSociety();}
   catch(err){showToast('Error: '+err.message,'err');}
 }
@@ -2896,7 +2830,7 @@ async function showLoanDetail(loanId){
       '<span style="display:flex;gap:6px">'+
         '<button class="ghost" style="font-size:11px" data-loan="'+esc(l.loan_id)+'">Schedule</button>'+
         '<button class="ghost" style="font-size:11px" onclick="printLoanApproval(\'' +esc(l.loan_id)+ '\')">Sanction Letter</button>'+
-        '<button class="ghost" style="font-size:11px" onclick="document.getElementById(\'' +detailId+ '\'). remove()">✕ Close</button>'+
+        '<button class="ghost" style="font-size:11px" onclick="document.getElementById(\'' +detailId+ '\'). remove()">Close</button>'+
       '</span></div>'+
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden">'+
       [['Loan ID',l.loan_id],['Borrower',l.borrower||''],
@@ -2948,8 +2882,8 @@ async function loadOverdueLoans(minDays){
           +(l.daysMissed>=7 ?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#dc2626" onclick="promptAndPrintNotice('${esc(l.loanId)}',1,${l.penaltyRate||3})">1st Notice</button>`:'')+
           (l.daysMissed>=14?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#b45309" onclick="promptAndPrintNotice('${esc(l.loanId)}',2,${l.penaltyRate||3})">2nd Notice</button>`:'')+
           (l.daysMissed>=21?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7f1d1d" onclick="promptAndPrintNotice('${esc(l.loanId)}',3,${l.penaltyRate||3})">Final Notice</button>`:'')+
-          (RATE_ROLES.includes(session?.role)&&((l.consecutiveMissed||0)>=2||(l.rateChanges||[]).length)?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="openRateIncreaseModal(${i})">${(l.rateChanges||[]).length?"Change rate":"📈 Increase Rate"}</button>`:'')+
-          ((l.rateChanges||[]).length?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="printRateIncreaseLetterFromOverdue(${i})">🖨 Rate letter</button>`:'')+
+          (RATE_ROLES.includes(session?.role)&&((l.consecutiveMissed||0)>=2||(l.rateChanges||[]).length)?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="openRateIncreaseModal(${i})">${(l.rateChanges||[]).length?"Change rate":"Increase Rate"}</button>`:'')+
+          ((l.rateChanges||[]).length?`<button class="ghost" style="font-size:10px;padding:2px 7px;color:#7c3aed;border-color:#ddd6fe" onclick="printRateIncreaseLetterFromOverdue(${i})">Rate letter</button>`:'')+
         `</div></td></tr>`;
     });
     el.innerHTML=h+'</tbody></table>';
@@ -2992,10 +2926,10 @@ async function _confirmRateIncrease(){
     if($('r_notices_list')&&!$('view-notices').hidden)loadOverdueLoans(Number(val('notice_days')||7));
   }catch(err){b.textContent='Confirm change';if($('ri_preview'))$('ri_preview').innerHTML=`<p class="err">${esc(err.message)}</p>`;}
 }
-function _rateLetter(loanId,borrower,changes){
-  if(!changes||!changes.length){alert('The rate of this loan has not been changed.');return;}
+async function _rateLetter(loanId,borrower,changes){
+  if(!changes||!changes.length){uiAlert('The rate of this loan has not been changed.');return;}
   const c=changes[changes.length-1],pc=x=>Math.round(x*10000)/100,up=c.to>c.from;
-  const clause=prompt('Clause number in the loan agreement that allows a rate change (leave blank to print a blank line):','');
+  const clause=await uiPrompt({title:'Rate change letter',message:'Which clause of the loan agreement allows a rate change?',label:'Clause number',note:'Leave it blank to print a line you can fill in by hand.',ok:'Print letter'});
   if(clause===null)return;
   const d=s=>{const [y,m,dd]=s.split('-');return dd+'-'+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m-1]+'-'+y;};
   const cell='border:1px solid #999;padding:7px 12px;text-align:left';
@@ -3164,10 +3098,10 @@ function calcFOIR(){
   }
   const totalObligation=existing+newEMI;
   const foir=(totalObligation/income)*100;
-  let verdict,color,bg,icon;
-  if(cibil>=700&&foir<=50){verdict='APPROVED';color='#16a34a';bg='#f0fdf4';icon='✓';}
-  else if(cibil>=650&&cibil<=699&&foir<=50){verdict='REVIEW REQUIRED';color='#d97706';bg='#fffbeb';icon='⚠';}
-  else{verdict='REJECTED';color='#dc2626';bg='#fef2f2';icon='✕';}
+  let verdict,color,bg;
+  if(cibil>=700&&foir<=50){verdict='APPROVED';color='#16a34a';bg='#f0fdf4';}
+  else if(cibil>=650&&cibil<=699&&foir<=50){verdict='REVIEW REQUIRED';color='#d97706';bg='#fffbeb';}
+  else{verdict='REJECTED';color='#dc2626';bg='#fef2f2';}
   const reasons=[];
   if(cibil>0&&cibil<650)reasons.push('CIBIL below 650');
   if(foir>50)reasons.push('FOIR '+foir.toFixed(1)+'% > 50%');
@@ -3178,7 +3112,7 @@ function calcFOIR(){
       statBox('Total Payable',rupee(Math.round(totalPayable)),'#374151')+
     `</div>`+
     `<div style="background:${bg};border:2px solid ${color};border-radius:10px;padding:16px;text-align:center;margin-bottom:14px">`+
-      `<div style="font-size:28px;font-weight:900;color:${color}">${icon} ${verdict}</div>`+
+      `<div style="font-size:28px;font-weight:900;color:${color}">${verdict}</div>`+
       (reasons.length?`<div style="font-size:12px;color:${color};margin-top:6px">${reasons.join(' · ')}</div>`:'')+
     `</div>`+
     `<div style="font-size:11px;background:#f9fafb;border-radius:8px;padding:12px">`+
@@ -3278,9 +3212,9 @@ function editFoirEnquiry(i){
   foirEnquiries.splice(i,1);saveFoirEnquiries();
   calcFOIR();showToast('Editing '+e.code+' — modify and Submit','ok');
 }
-function deleteFoirEnquiry(i){
-  loadFoirEnquiries();if(!confirm('Delete '+foirEnquiries[i]?.code+'?'))return;
-  foirEnquiries.splice(i,1);saveFoirEnquiries();renderFoirList();
+async function deleteFoirEnquiry(i){
+  loadFoirEnquiries();const code=foirEnquiries[i]?.code;if(!code||!await uiConfirm({title:'Delete enquiry',message:`Delete ${code}?`,ok:'Delete',danger:true}))return;
+  loadFoirEnquiries();const at=foirEnquiries.findIndex(e=>e.code===code);if(at<0)return;foirEnquiries.splice(at,1);saveFoirEnquiries();renderFoirList();
 }
 function printFoirEnquiry(i){
   loadFoirEnquiries();const e=foirEnquiries[i];if(!e)return;
@@ -3303,7 +3237,7 @@ function printFoirEnquiry(i){
       r10f('Total Payable',rupee(e.totalPayable))+r10f('FOIR','<span style="color:'+vc+';font-weight:700">'+e.foir+'%</span>')+
     `</tbody></table>`+
     `<div style="background:${e.verdict==='APPROVED'?'#f0fdf4':e.verdict==='REVIEW REQUIRED'?'#fffbeb':'#fef2f2'};border:2px solid ${vc};border-radius:8px;padding:14px;text-align:center;margin-bottom:20px">`+
-      `<div style="font-size:22px;font-weight:900;color:${vc}">${e.verdict==='APPROVED'?'✓':e.verdict==='REVIEW REQUIRED'?'⚠':'✕'} ${esc(e.verdict)}</div>`+
+      `<div style="font-size:22px;font-weight:900;color:${vc}">${esc(e.verdict)}</div>`+
     `</div>`+
     `<div style="display:flex;justify-content:flex-end;margin-top:20px">`+
       `<div style="text-align:center"><div style="border-top:1px solid #333;width:170px;margin-bottom:4px"></div>`+
@@ -3488,30 +3422,12 @@ async function loadMemberPortalAdmin(){
   }catch(err){el.innerHTML=`<p class="err">${err.message}</p>`;}
 }
 
-function copyBatchId(btn){var b=btn.dataset.bid;if(b&&navigator.clipboard)navigator.clipboard.writeText(b).then(()=>showToast("Batch ID copied",true));}
-function copyMpwResult(){var p=document.getElementById("mpw_result");if(p&&navigator.clipboard)navigator.clipboard.writeText(p.textContent).then(()=>showToast("Copied!",true));}
+function copyBatchId(btn){var b=btn.dataset.bid;if(b&&navigator.clipboard)navigator.clipboard.writeText(b).then(()=>showToast("Batch ID copied","ok"));}
 
-function cTD(btn){confirmToggleDisable(btn.dataset.mid,btn.dataset.nm,btn.dataset.dis==='true');}
-function toggleMemberDisable(memberId, name, disable){
-  const title=disable?'Disable Portal Access':'Re-enable Portal Access';
-  const color=disable?'#dc2626':'#16a34a';
-  const icon=disable?'🔒':'🔓';
-  const msg=disable
-    ?'Member <b>'+esc(name)+'</b> ('+esc(memberId)+') will no longer be able to log in to the member portal.'
-    :'Member <b>'+esc(name)+'</b> ('+esc(memberId)+') will be re-enabled. Admin must set a new password before they can log in.';
-  openModal(title,
-    '<div style="padding:8px 0">'+
-    '<div style="text-align:center;font-size:36px;margin-bottom:12px">'+icon+'</div>'+
-    '<p style="font-size:14px;color:#374151;margin-bottom:20px;text-align:center">'+msg+'</p>'+
-    '<div style="display:flex;gap:10px;justify-content:flex-end">'+
-      '<button class="ghost" onclick="closeModal()">Cancel</button>'+
-      '<button class="primary" id="confirm_dis_btn" style="background:'+color+'" '+
-        'data-mid="'+esc(memberId)+'" data-nm="'+esc(name)+'" data-dis="'+disable+'" '+
-        'onclick="cTD(this)">'+
-        (disable?'Yes, Disable':'Yes, Enable')+
-      '</button>'+
-    '</div></div>'
-  );
+async function toggleMemberDisable(memberId, name, disable){
+  if(await uiConfirm({title:disable?'Disable portal access':'Enable portal access',
+    message:disable?`${name} (${memberId}) will not be able to log in to the member portal.`:`${name} (${memberId}) will be enabled again.`,
+    note:disable?'':'Set a new password for the member before they log in.',ok:disable?'Disable':'Enable',danger:!!disable})) return confirmToggleDisable(memberId,name,disable);
 }
 async function confirmToggleDisable(memberId, name, disable){
   try{
@@ -3521,15 +3437,15 @@ async function confirmToggleDisable(memberId, name, disable){
     loadMemberPortalAdmin();
   }catch(err){showToast('Error: '+err.message,'err');}
 }
-function mpwToggle(){var e=document.getElementById("mpw_input");if(e)e.type=e.type==="password"?"text":"password";}
+function mpwToggle(){var e=document.getElementById("mpw_input"),b=document.getElementById("mpw_eye");if(e){e.type=e.type==="password"?"text":"password";if(b)b.textContent=e.type==="password"?"Show":"Hide";}}
 function setMemberPassword(memberId, name){
   openModal('Set Portal Password — '+name,
     '<div style="padding:6px 0">'+
     '<p style="font-size:13px;color:#374151;margin-bottom:12px">Set a login password for <b>'+esc(name)+'</b> (<b>'+esc(memberId)+'</b>).</p>'+
     '<label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">New Password</label>'+
     '<div style="position:relative;margin-bottom:8px">'+
-      '<input type="password" id="mpw_input" class="form-control" placeholder="Min 6 characters" style="padding-right:44px" />'+
-      '<button type="button" onclick="mpwToggle()" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#94a3b8;font-size:16px">👁</button>'+
+      '<input type="password" id="mpw_input" class="form-control" placeholder="Min 6 characters" style="padding-right:64px;width:100%" />'+
+      '<button type="button" onclick="mpwToggle()" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#5b6474;font-size:12px;box-shadow:none;padding:4px" id="mpw_eye">Show</button>'+
 
     '</div>'+
     '<p style="font-size:11px;color:#9ca3af;margin-bottom:16px">Leave blank to auto-generate a secure password.</p>'+
@@ -3551,19 +3467,8 @@ async function confirmSetPassword(memberId, name){
     const res=await api('member_admin_reset',{memberId,newPassword:pw||null});
     closeModal();
     const generatedPw=res.newPassword;
-    openModal('Password Set',
-      '<div style="text-align:center;padding:8px 0">'+
-      '<div style="font-size:40px;margin-bottom:10px">✅</div>'+
-      '<p style="font-size:13px;color:#374151;margin-bottom:12px">Password for <b>'+esc(name)+'</b> has been set.</p>'+
-      '<div style="background:#f0fdf4;border:2px solid #16a34a;border-radius:10px;padding:14px;margin-bottom:12px">'+
-        '<div style="font-size:11px;color:#6b7280;margin-bottom:4px">Share with member:</div>'+
-        '<div style="font-size:24px;font-weight:800;color:#0f172a;letter-spacing:.08em" id="mpw_result">'+esc(generatedPw)+'</div>'+
-      '</div>'+
-      '<button class="ghost" style="font-size:11px;padding:6px 16px;margin-bottom:8px" onclick="copyMpwResult()">📋 Copy Password</button>'+
-      '<p style="font-size:11px;color:#9ca3af;margin-bottom:14px">Member can change it after logging in.</p>'+
-      '<button class="primary" onclick="closeModal()">Done</button>'+
-      '</div>'
-    );
+    uiSecret({title:'Password set',message:`New portal password for ${name}. Share it with the member; they can change it after logging in.`,value:generatedPw});
+
     loadMemberPortalAdmin();
   }catch(err){
     if(errEl){errEl.textContent=err.message;errEl.style.display='block';}
@@ -3571,18 +3476,7 @@ async function confirmSetPassword(memberId, name){
   }
 }
 
-async function resetMemberPassword(memberId, name){
-  const newPw=prompt(`Reset password for ${name} (${memberId}).
 
-Enter new password (leave blank to auto-generate):`);
-  if(newPw===null) return;
-  try{
-    const res=await api('member_admin_reset',{memberId,newPassword:newPw||null});
-    showToast(`Password reset. New password: ${res.newPassword}`,'ok');
-    navigator.clipboard&&navigator.clipboard.writeText(res.newPassword);
-    loadMemberPortalAdmin();
-  }catch(err){showToast('Error: '+err.message,'err');}
-}
 
 async function viewMemberPortal(memberId){
   openModal('Member Portal — '+memberId,
@@ -3720,7 +3614,11 @@ function showPhoto(url){
 }
 
 /* ── MEMBERS ─────────────────────────────────────────────────── */
+let _editMemberShare=0;
 async function addMember(){
+  const _shYes=val('m_ShareCapitalMember')==='Yes', _shAmt=Number(val('m_ShareCapitalCollected')||0), _had=editing.type==='member'?_editMemberShare:0;
+  if(_shYes&&!(_shAmt>0)){await uiAlert('Enter the share capital collected, or set Share Capital Member to No.','Share capital amount missing');$('m_ShareCapitalCollected').focus();return;}
+  if(_had>0&&!(_shAmt>0)&&!await uiConfirm({title:'Remove share capital',message:`This sets the share capital of ${editing.id} from ${rupee(_had)} to zero.`,note:'A matching refund is posted to the Society Bank.',ok:'Remove share capital',danger:true}))return;
   const btn=$('m_add');if(btn){btn.disabled=true;btn.textContent='Saving…';}
   $('m_msg').textContent='Saving…';
   try{const member={FullName:val('m_FullName'),DOB:val('m_DOB'),Phone:val('m_Phone'),Address:val('m_Address'),
@@ -3744,12 +3642,12 @@ async function addMember(){
     let msg='Member saved — '+memberId;
     if(photoUrl)   msg+=' · Photo uploaded';
     if(idProofUrl) msg+=' · ID Proof uploaded';
-    if(warning)    msg+='\n⚠ '+warning;
+    if(warning)    msg+='\n'+warning;
     $('m_msg').textContent=msg;
-    showToast(photoUrl||idProofUrl?'Files uploaded to Google Drive':(warning?'⚠ '+warning:'Member saved'),warning?'warn':'ok');
+    showToast(photoUrl||idProofUrl?'Files uploaded to Google Drive':(warning?warning:(_shAmt>0?'Member saved':'Member saved. No share capital recorded.')),warning?'warn':'ok');
     clearForm('members');  // clear all fields after save
     loadList('members_list','m_list','member','member');
-  }catch(err){$('m_msg').textContent='';alert(err.message);}
+  }catch(err){$('m_msg').textContent='';uiAlert(err.message,'Could not complete this');}
   finally{if(btn){btn.disabled=false;btn.textContent=editing.type==='member'?'Update member':'Add member';}}
 }
 async function uploadMemberFile(memberId,type){
@@ -3760,9 +3658,9 @@ async function uploadMemberFile(memberId,type){
   try{const b64=await fileToB64(f);
     const member=type==='photo'?{PhotoBase64:b64,PhotoMime:f.type}:{IdProofBase64:b64,IdProofMime:f.type,IdProofName:f.name};
     const{photoUrl,idProofUrl,warning}=await api('member_update_files',{memberId,member});
-    if(warning&&!photoUrl&&!idProofUrl){if(msgEl)msgEl.textContent='⚠ '+warning;showToast('⚠ '+warning,'warn');}
+    if(warning&&!photoUrl&&!idProofUrl){if(msgEl)msgEl.textContent=''+warning;showToast(''+warning,'warn');}
     else{if(msgEl)msgEl.textContent='Uploaded';showToast('File uploaded','ok');setTimeout(()=>showMember(memberId),800);}
-  }catch(err){if(msgEl)msgEl.textContent='⚠ '+err.message;}
+  }catch(err){if(msgEl)msgEl.textContent=''+err.message;}
 }
 let currentMemberId=null;
 async function showMember(id){
@@ -3775,11 +3673,11 @@ async function showMember(id){
       ['Member Type',member.MemberType||'Original Member'],['Nominee',member.Nominee||'—'],['Share Capital Member',member.ShareCapitalMember],['Share Capital Collected',rupee(member.ShareCapitalCollected)]];
     let h='<div class="summary">'+pairs.map(([k,v])=>`<div><span>${esc(k)} :</span><b>${esc(v)}</b></div>`).join('')+'</div>';
     h+=`<div style="margin-top:12px">`;
-    if(member.PhotoUrl)h+=`<button class="ghost" data-photo="${esc(member.PhotoUrl)}" style="margin-bottom:6px">📷 View current photo</button><br>`;
-    h+=`<label style="font-size:12px;color:#5b6472">📷 ${member.PhotoUrl?'Replace':'Upload'} Photo<input type="file" id="mu_Photo_${esc(member.MemberID)}" accept="image/*" style="margin-left:8px"/></label><button class="ghost" style="margin-top:6px" onclick="uploadMemberFile('${esc(member.MemberID)}','photo')">${member.PhotoUrl?'Replace Photo':'Upload Photo'}</button></div>`;
+    if(member.PhotoUrl)h+=`<button class="ghost" data-photo="${esc(member.PhotoUrl)}" style="margin-bottom:6px">View current photo</button><br>`;
+    h+=`<label style="font-size:12px;color:#5b6472">${member.PhotoUrl?'Replace':'Upload'} Photo<input type="file" id="mu_Photo_${esc(member.MemberID)}" accept="image/*" style="margin-left:8px"/></label><button class="ghost" style="margin-top:6px" onclick="uploadMemberFile('${esc(member.MemberID)}','photo')">${member.PhotoUrl?'Replace Photo':'Upload Photo'}</button></div>`;
     h+=`<div style="margin-top:8px">`;
-    if(member.IdProofUrl)h+=`<a href="${esc(member.IdProofUrl)}" target="_blank" style="display:inline-block;margin-bottom:6px;padding:7px 14px;border-radius:10px;background:#eaf1fb;color:#2c4a7c;text-decoration:none;font-size:13px">📄 View current ID Proof${member.IdProofName?' — '+esc(member.IdProofName):''}</a><br>`;
-    h+=`<label style="font-size:12px;color:#5b6472">📄 ${member.IdProofUrl?'Replace':'Upload'} ID Proof<input type="file" id="mu_IdProof_${esc(member.MemberID)}" accept="image/jpeg,image/png,application/pdf" style="margin-left:8px"/></label><button class="ghost" style="margin-top:6px" onclick="uploadMemberFile('${esc(member.MemberID)}','idproof')">${member.IdProofUrl?'Replace ID Proof':'Upload ID Proof'}</button></div>`;
+    if(member.IdProofUrl)h+=`<a href="${esc(member.IdProofUrl)}" target="_blank" style="display:inline-block;margin-bottom:6px;padding:7px 14px;border-radius:10px;background:#eaf1fb;color:#2c4a7c;text-decoration:none;font-size:13px">View current ID Proof${member.IdProofName?' — '+esc(member.IdProofName):''}</a><br>`;
+    h+=`<label style="font-size:12px;color:#5b6472">${member.IdProofUrl?'Replace':'Upload'} ID Proof<input type="file" id="mu_IdProof_${esc(member.MemberID)}" accept="image/jpeg,image/png,application/pdf" style="margin-left:8px"/></label><button class="ghost" style="margin-top:6px" onclick="uploadMemberFile('${esc(member.MemberID)}','idproof')">${member.IdProofUrl?'Replace ID Proof':'Upload ID Proof'}</button></div>`;
     h+=`<div id="mu_msg_${esc(member.MemberID)}" style="margin-top:8px;font-size:13px;color:#5b6472"></div>`;
     if(member.loans&&member.loans.length){
       h+=`<h3 style="margin:16px 0 8px;font-size:14px;font-weight:700;border-bottom:1px solid var(--border);padding-bottom:4px">Loans</h3>`;
@@ -3808,7 +3706,7 @@ async function showMember(id){
       h+='</tbody></table>';
     }else h+=`<p style="margin-top:8px;color:#7b8794;font-size:13px">No savings accounts linked.</p>`;
     $('m_detail').innerHTML=h;$('m_card').scrollIntoView({behavior:'smooth'});
-  }catch(err){alert(err.message);}
+  }catch(err){uiAlert(err.message,'Could not complete this');}
 }
 function downloadMembersCSV(){
   const rows=allMembers||[];
@@ -3856,9 +3754,9 @@ function printMemberList(){
   printDoc(body,css,'');
 }
 function printMemberDetail(){
-  if(!currentMemberId){alert('Open a member first.');return;}
+  if(!currentMemberId){uiAlert('Open a member first.');return;}
   const member=window._lastMember;
-  if(!member){alert('Please open a member card first.');return;}
+  if(!member){uiAlert('Please open a member card first.');return;}
   const fv=v=>v&&String(v).trim()&&v!=='—'?esc(String(v)):'—';
   const body=
     `<div class="mb-hd">`+
@@ -3900,14 +3798,14 @@ function printMemberDetail(){
   printDoc(body,css,'');
 }
 async function deleteMember(){
-  if(!currentMemberId){alert('Open a member first.');return;}
+  if(!currentMemberId){uiAlert('Open a member first.');return;}
   const isPriv=['Admin','CEO'].includes(session.role);
-  const msg=isPriv?`Delete member ${currentMemberId}?\nThis will also delete all linked loans, repayments and savings.`:`Delete member ${currentMemberId}? (Only if no loans or savings linked.)`;
-  if(!confirm(msg))return;
-  try{await api('member_delete',{memberId:currentMemberId,force:isPriv});
+  const id=currentMemberId;
+  if(!await uiConfirm({title:'Delete member',message:`Delete member ${id}?`,note:isPriv?'All loans, repayments and savings linked to this member are deleted too.':'Only possible if no loans or savings are linked.',ok:'Delete member',danger:true}))return;
+  try{await api('member_delete',{memberId:id,force:isPriv});
     showToast('Member deleted','ok');$('m_card').hidden=true;currentMemberId=null;
     loadList('members_list','m_list','member','member');
-  }catch(err){showToast('⚠ '+err.message,'err');}
+  }catch(err){showToast(''+err.message,'err');}
 }
 
 /* ── EXPENSES ────────────────────────────────────────────────── */
@@ -3933,14 +3831,8 @@ function openEditExpense(r){
   if(card) card.scrollIntoView({behavior:'smooth',block:'start'});
   showToast('Editing '+id+' — make changes and click Update expense','ok');
 }
-function confirmDeleteExpense(id){
-  openModal('🗑 Delete Expense',
-    '<p style="margin:0 0 14px">Are you sure you want to delete <b>'+esc(id)+'</b>? This cannot be undone.</p>'
-    +'<div style="display:flex;gap:8px">'
-    +'<button class="primary" style="background:var(--danger)" onclick="doDeleteExpense(&quot;'+id+'&quot;)">Yes, delete</button>'
-    +'<button class="ghost" onclick="closeModal()">Cancel</button>'
-    +'</div>'
-  );
+async function confirmDeleteExpense(id){
+  if(await uiConfirm({title:'Delete expense',message:`Delete ${id}?`,note:'This cannot be undone.',ok:'Delete',danger:true})) return doDeleteExpense(id);
 }
 async function doDeleteExpense(id){
   closeModal();
@@ -3962,10 +3854,10 @@ async function addExpense(){
       ['Date',esc(voucher.date)],['To',esc(voucher.to)],['Category',esc(voucher.category)],
       ['Description',esc(voucher.description)],['Amount',rupee(voucher.amount)],['Branch',esc(voucher.branch)]]);
     const rr=await api('expenses_list');expAllRows=rr.rows||[];renderExpensesTable(expAllRows);
-  }catch(err){$('e_msg').textContent='';alert(err.message);}
+  }catch(err){$('e_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 function printVoucher(v){
-  if(!v){alert('Add an expense first.');return;}
+  if(!v){uiAlert('Add an expense first.');return;}
   const body=`<div class="vh"><img src="${LOGO_URL}" class="vl" onerror=\"this.style.display=\'none\'\"/><div class="vbank">${esc(BANK)}</div><div class="vtitle">EXPENSE VOUCHER</div></div>`+
     `<table class="vmeta"><tr><td class="vl-col">Voucher No.</td><td class="vc-col">${esc(v.expenseNo)}</td><td class="vl-col" style="text-align:right">Date</td><td class="vr-col">${esc(v.date)}</td></tr><tr><td class="vl-col">To</td><td class="vc-col">${esc(v.to)}</td><td class="vl-col" style="text-align:right">Category</td><td class="vr-col">${esc(v.category)}</td></tr></table>`+
     `<table class="vamt"><tr><th>Description</th><th>Amount (₹)</th></tr><tr><td>${esc(v.description||v.category)}</td><td>${rupee(v.amount)}</td></tr><tr class="vtot"><td><b>Total</b></td><td><b>${rupee(v.amount)}</b></td></tr></table>`+
@@ -3976,7 +3868,7 @@ function printVoucher(v){
 }
 async function printPastVoucher(id){
   try{const{voucher}=await api('voucher_get',{id});printVoucher(voucher);}
-  catch(err){alert(err.message);}
+  catch(err){uiAlert(err.message,'Could not complete this');}
 }
 
 /* ── REPORTS ─────────────────────────────────────────────────── */
@@ -3993,7 +3885,7 @@ async function loadReport(){
   }catch(err){$('rep_grid').innerHTML=`<p class="err">${err.message}</p>`;}
 }
 function printReport(){
-  const grid=$('rep_grid').innerHTML;if(!/table/.test(grid)){alert('Load a report first.');return;}
+  const grid=$('rep_grid').innerHTML;if(!/table/.test(grid)){uiAlert('Load a report first.');return;}
   const from=val('rep_from'),to=val('rep_to');
   const fmtD=d=>{if(!d)return'';const dt=new Date(d);const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];return dt.getDate()+'-'+M[dt.getMonth()]+'-'+dt.getFullYear();};
   const tl=from&&to?`<div class="tl">Period: <b>${fmtD(from)}</b> &nbsp;to&nbsp; <b>${fmtD(to)}</b></div>`:'';
@@ -4244,13 +4136,13 @@ async function socSave(){
   $('soc_msg').textContent='Saving…';
   try{await api('society_update',{info:{accountNumber:val('soc_Acc'),ifsc:val('soc_IFSC'),address:val('soc_Addr'),openingBalance:val('soc_Open')}});
     $('soc_msg').textContent='Saved.';loadSociety();
-  }catch(err){$('soc_msg').textContent='';alert(err.message);}
+  }catch(err){$('soc_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 async function socTxn(){
   $('soc_tmsg').textContent='Posting…';
   try{const{balance}=await api('society_txn',{txn:{Date:val('soc_Date'),Direction:val('soc_Dir'),Amount:val('soc_Amt'),Party:val('soc_Party'),Note:val('soc_Note')}});
     $('soc_tmsg').textContent='Balance '+rupee(balance);$('soc_Amt').value='';loadSociety();
-  }catch(err){$('soc_tmsg').textContent='';alert(err.message);}
+  }catch(err){$('soc_tmsg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 
 /* ── SETTINGS ────────────────────────────────────────────────── */
@@ -4285,7 +4177,7 @@ async function saveSettings(){
     // Cache common email for report footer
     try{const{settings}=await api('settings_get');const em=(settings||[]).find(s=>s.key==='commonEmail');if(em)COMMON_EMAIL=em.value||'';}catch(e){}
     applyBranding(APP_NAME,BANK);
-  }catch(err){$('set_msg').textContent='';alert(err.message);}
+  }catch(err){$('set_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 
 /* ── HIERARCHY (#4) ──────────────────────────────────────────── */
@@ -4363,7 +4255,7 @@ function fillBranch(i){
   if(brInput) brInput.readOnly=!['Admin','CEO'].includes(session.role);
 }
 async function deleteBranch(branch){
-  if(!confirm(`Delete branch "${branch}"? This cannot be undone.`))return;
+  if(!await uiConfirm({title:'Delete branch',message:`Delete the branch ${branch}?`,note:'This cannot be undone.',ok:'Delete branch',danger:true}))return;
   try{
     await api('branch_delete',{branch});
     showToast('Branch deleted','ok');
@@ -4377,7 +4269,7 @@ async function branchSave(){
     if($('br_Branch'))$('br_Branch').readOnly=false;
     await loadBranches();await populateBranchSelects();
     showToast('Branch saved.','ok');
-  }catch(err){$('br_msg').textContent='';alert(err.message);}
+  }catch(err){$('br_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 
 /* ── USERS (#2 custom roles, #3 module perms) ────────────────── */
@@ -4388,7 +4280,7 @@ async function startUserEdit(userId){
     editingUser=userId;
     setV('u_Id',u.UserID);setV('u_Name',u.Name);setV('u_Role',u.Role);setV('u_Branch',u.Branch);
     $('u_Id').readOnly=true;$('u_msg').textContent='Editing '+userId;setText('u_add','Update user');
-  }catch(err){alert(err.message);}
+  }catch(err){uiAlert(err.message,'Could not complete this');}
 }
 async function addUser(){
   $('u_msg').textContent='Saving…';
@@ -4415,7 +4307,7 @@ async function addUser(){
     }
     $('u_Id').value='';$('u_Name').value='';$('u_Branch').value='';
     loadUsers();loadUserDropdown();
-  }catch(err){$('u_msg').textContent='';alert(err.message);}
+  }catch(err){$('u_msg').textContent='';uiAlert(err.message,'Could not complete this');}
 }
 async function loadUsers(){
   try{const{users}=await api('users_list');
@@ -4478,13 +4370,18 @@ function loadModulePerms(){
 function resetModulePerms(){
   const userId=val('mp_user');if(!userId)return;
   localStorage.removeItem('modperms_'+userId);
-  loadModulePerms();showToast('↩ Reset to role defaults','ok');
+  loadModulePerms();showToast('Reset to role defaults','ok');
   if(session&&session.userId===userId){
     applyModulePerms(userId,session.role);
   }
 }
-async function toggleUser(userId,active){try{await api('users_update',{userId,active:!active});loadUsers();}catch(e){alert(e.message);}}
-async function resetUser(userId){try{const{tempPassword}=await api('users_reset_pw',{userId});alert('New temp password for '+userId+':\n\n'+tempPassword);}catch(e){alert(e.message);}}
+async function toggleUser(userId,active){try{await api('users_update',{userId,active:!active});loadUsers();}catch(e){uiAlert(e.message,'Could not complete this');}}
+async function resetUser(userId){
+  if(!await uiConfirm({title:'Reset password',message:`Reset the password for ${userId}?`,note:'The current password stops working straight away.',ok:'Reset password'})) return;
+  try{const{tempPassword}=await api('users_reset_pw',{userId});
+    await uiSecret({title:'Temporary password',message:`Give this to ${userId}. They should change it after signing in.`,value:tempPassword});
+  }catch(e){uiAlert(e.message,'Password not reset');}
+}
 
 /* ── USER ACTIVITY MODAL (#4) ────────────────────────────────── */
 async function showUserActivity(userId, userName){
@@ -4701,7 +4598,7 @@ async function loadApprovals(){
         h+=`<label>Updated remarks / attachment<input id="ap_resub_remarks_${esc(a.loan_id)}" value="${esc(a.remarks||'')}" /></label>`;
         h+=`<label>Updated document<input type="file" id="ap_resub_doc_${esc(a.loan_id)}" accept="image/*,application/pdf" /></label>`;
         h+=`</div>`;
-        h+=`<button class="primary" data-resubmit="${esc(a.loan_id)}">↩ Re-submit for approval</button>`;
+        h+=`<button class="primary" data-resubmit="${esc(a.loan_id)}">Re-submit for approval</button>`;
         h+=`</div>`;
       }
       h+=`</div>`;
@@ -4724,21 +4621,11 @@ async function submitApproval(){
     notifyRoleUsers(nextRole,'New loan approval submitted: Loan '+loanId+' from '+session.name);
     clearApprovalForm();
     loadApprovals();
-  }catch(err){$('ap_msg').textContent='';showToast('⚠ '+err.message,'err');}
+  }catch(err){$('ap_msg').textContent='';showToast(''+err.message,'err');}
 }
 function showApprovalConfirm(loanId,nextRole,timeStr){
-  openModal('Loan Submitted for Approval',
-    `<div style="text-align:center;padding:8px 0">`+
-    `<div style="font-size:40px;margin-bottom:8px;color:#16a34a">&#10003;</div>`+
-    `<h3 style="margin:0 0 12px;font-size:16px;color:#16a34a">Submitted Successfully</h3>`+
-    `<table class="meta" style="width:100%;text-align:left"><tr><td style="padding:6px 8px;color:#6b7280;font-size:12px">Loan ID</td><td style="padding:6px 8px;font-weight:700">${esc(loanId)}</td></tr>`+
-    `<tr style="background:#f9fafb"><td style="padding:6px 8px;color:#6b7280;font-size:12px">Submitted to</td><td style="padding:6px 8px;font-weight:700;color:#2563eb">${esc(nextRole)}</td></tr>`+
-    `<tr><td style="padding:6px 8px;color:#6b7280;font-size:12px">Submitted at</td><td style="padding:6px 8px;font-weight:600">${esc(timeStr)}</td></tr>`+
-    `<tr style="background:#f9fafb"><td style="padding:6px 8px;color:#6b7280;font-size:12px">Submitted by</td><td style="padding:6px 8px">${esc(session?.name||'')}</td></tr>`+
-    `</table>`+
-    `<p style="margin:14px 0 0;font-size:12px;color:#6b7280">The ${esc(nextRole)} will review and take action. You will be notified of the decision.</p>`+
-    `<button class="primary" onclick="closeModal()" style="margin-top:16px;width:100%">OK</button>`+
-    `</div>`);
+  uiAlert(`The ${nextRole} will review this loan. You will be notified of the decision.`,'Submitted for approval',
+    [['Loan ID',loanId],['Submitted to',nextRole],['Submitted at',timeStr],['Submitted by',session?.name||'']]);
 }
 async function handleApprovalAction(action,loanId){
   const statusRaw=document.getElementById(`ap_status_${loanId}`)?.value||'Pending';
@@ -4746,7 +4633,7 @@ async function handleApprovalAction(action,loanId){
   const dirMsg=document.getElementById(`ap_dirmsg_${loanId}`)?.value||'';
   const dirReply=document.getElementById(`ap_reply_${loanId}`)?.value||'';
   if((statusRaw==='Rejected'||statusRaw==='Keep Pending')&&!comments.trim()){
-    alert('Please add a note when rejecting or keeping pending.');return;
+    uiAlert('Please add a note when rejecting or keeping pending.');return;
   }
   const statusForApi=statusRaw==='Keep Pending'?'Pending':statusRaw;
   const commentsForApi=dirReply||comments;
@@ -4754,7 +4641,7 @@ async function handleApprovalAction(action,loanId){
     showToast('Decision saved: '+statusRaw,'ok');
     notifyAboutDecision(loanId,statusRaw,comments);
     loadApprovals();
-  }catch(err){showToast('⚠ '+err.message,'err');}
+  }catch(err){showToast(''+err.message,'err');}
 }
 async function resubmitApproval(loanId){
   const remarks=$(`ap_resub_remarks_${loanId}`)?.value||'';
@@ -4765,7 +4652,7 @@ async function resubmitApproval(loanId){
     showToast('Re-submitted to CEO','ok');
     notifyRoleUsers('CEO','Loan '+loanId+' re-submitted by '+session.name+' with updated documents.');
     loadApprovals();
-  }catch(err){showToast('⚠ '+err.message,'err');}
+  }catch(err){showToast(''+err.message,'err');}
 }
 function notifyRoleUsers(role,msg){
   // Notify any logged-in users of that role (stored so they see it next time they open approvals)
@@ -4789,7 +4676,7 @@ function notifyAboutDecision(loanId,status,comments){
 /* ── RESET ALL ───────────────────────────────────────────────── */
 async function resetAll(){
   if(val('reset_confirm').trim()!=='RESET'){$('reset_msg').textContent='Type RESET to confirm.';return;}
-  if(!confirm('This will permanently delete ALL transaction data. User accounts will be kept.\n\nAre you absolutely sure?'))return;
+  if(!await uiConfirm({title:'Reset all data',message:'Permanently delete ALL transaction data?',note:'User accounts are kept. Everything else is lost.',ok:'Delete all data',danger:true}))return;
   $('reset_msg').textContent='Deleting…';
   try{const{message}=await api('reset_all',{confirm:'CONFIRMED'});$('reset_msg').textContent=message;$('reset_confirm').value='';}
   catch(err){$('reset_msg').textContent=err.message;}
@@ -4809,7 +4696,7 @@ async function resetAll(){
 }let receiptSortOrder='desc';
 
 /* ── BUILD STAMP — shown at the bottom of the left menu so you can see which version is running ── */
-const APP_BUILD='2026-12-26-b';
+const APP_BUILD='2027-01-02-a';
 (function(){
   const n=document.getElementById('nav');
   if(n&&!document.getElementById('build_stamp')){
